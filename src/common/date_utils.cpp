@@ -52,7 +52,9 @@ int64_t DateUtils::parse_timestamp(std::string_view ts_str) {
 }
 
 std::string DateUtils::format_timestamp(int64_t epoch_micros) {
-    std::time_t sec = epoch_micros / 1000000LL;
+    const auto whole_seconds =
+        std::chrono::floor<std::chrono::seconds>(std::chrono::microseconds{epoch_micros});
+    std::time_t sec = static_cast<std::time_t>(whole_seconds.count());
     std::tm* tm = std::gmtime(&sec);
     char buf[64];
     std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", tm);
