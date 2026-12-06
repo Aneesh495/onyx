@@ -164,6 +164,11 @@ add_executable(onyx-tests
 target_include_directories(onyx-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(onyx-tests PRIVATE onyx_core)
 
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME onyx-unit COMMAND onyx-tests)
+endif()
+
 # Benchmark Suite Binary
 file(GLOB_RECURSE ONYX_BENCH_SOURCES benchmarks/*.cpp)
 add_executable(onyx-bench
