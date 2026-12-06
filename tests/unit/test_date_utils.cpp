@@ -16,3 +16,11 @@ ONYX_TEST(TimestampUtilsIsoParsingAndFormatting) {
     std::string formatted = onyx::common::DateUtils::format_timestamp(micros);
     ONYX_ASSERT_EQ(formatted, ts_str);
 }
+
+ONYX_TEST(TimestampFormattingFloorsNegativeFractionalSeconds) {
+    using onyx::common::DateUtils;
+    ONYX_ASSERT_EQ(DateUtils::format_timestamp(-1), std::string("1969-12-31T23:59:59Z"));
+    ONYX_ASSERT_EQ(DateUtils::format_timestamp(-1000000), std::string("1969-12-31T23:59:59Z"));
+    ONYX_ASSERT_EQ(DateUtils::format_timestamp(-1000001), std::string("1969-12-31T23:59:58Z"));
+    ONYX_ASSERT_EQ(DateUtils::format_timestamp(999999), std::string("1970-01-01T00:00:00Z"));
+}
