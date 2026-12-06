@@ -1,0 +1,36 @@
+name: Onyx CPU emulation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 ninja-build
+      - name: Build and test CPU emulation
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DONYX_FORCE_SIMT_EMULATION=ON
+          cmake --build build --parallel 3 --target onyx-cli onyx-tests
+          ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Verify installed CLI outside the checkout
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/onyx"
+          cd "$RUNNER_TEMP"
+          ./onyx/bin/onyx-cli --exec 'SELECT COUNT(*) FROM telemetry' | tee onyx-smoke.log
+          grep -F '8.000000' onyx-smoke.log

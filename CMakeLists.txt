@@ -155,6 +155,8 @@ add_executable(onyx-cli
     src/cli/main.cpp
 )
 target_link_libraries(onyx-cli PRIVATE onyx_core)
+include(GNUInstallDirs)
+install(TARGETS onyx-cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 # Unified Test Suite Binary
 file(GLOB_RECURSE ONYX_TEST_SOURCES tests/*.cpp)
