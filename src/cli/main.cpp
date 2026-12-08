@@ -23,13 +23,25 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if ((arg == "--exec" || arg == "-e") && i + 1 < argc) {
+        if (arg == "--exec" || arg == "-e") {
+            if (i + 1 >= argc) {
+                std::cerr << arg << " requires a query\n";
+                return 2;
+            }
             repl.execute_single_query(argv[++i]);
             return 0;
-        } else if (arg == "--explain" && i + 1 < argc) {
+        } else if (arg == "--explain") {
+            if (i + 1 >= argc) {
+                std::cerr << "--explain requires a query\n";
+                return 2;
+            }
             std::cout << onyx::cli::QueryExplainer::explain_query(argv[++i], true) << "\n";
             return 0;
-        } else if (arg == "--load" && i + 2 < argc) {
+        } else if (arg == "--load") {
+            if (i + 2 >= argc) {
+                std::cerr << "--load requires a file and table name\n";
+                return 2;
+            }
             std::string path = argv[++i];
             std::string tbl = argv[++i];
             repl.load_csv_file(path, tbl);
@@ -40,6 +52,9 @@ int main(int argc, char** argv) {
                       << "  --load <file> <tbl>  Load CSV file before starting\n"
                       << "  --help               Display this help message\n";
             return 0;
+        } else {
+            std::cerr << "Unknown option: " << arg << "\n";
+            return 2;
         }
     }
 
