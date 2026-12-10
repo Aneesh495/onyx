@@ -40,7 +40,7 @@ clean:
 	@rm -rf $(BUILD_DIR) bin lib
 
 format:
-	@find include src tests benchmarks -name "*.hpp" -o -name "*.cpp" -o -name "*.cuh" -o -name "*.cu" | xargs clang-format -i
+	@find include src tests benchmarks -type f \( -name "*.hpp" -o -name "*.cpp" -o -name "*.cuh" -o -name "*.cu" \) -exec clang-format -i {} +
 
 check-cuda:
 	@which nvcc 2>/dev/null && echo "CUDA compiler detected: $$(nvcc --version | grep release)" || echo "No NVCC detected; building with CPU SIMT fallback"
