@@ -32,5 +32,11 @@ jobs:
         run: |
           cmake --install build --prefix "$RUNNER_TEMP/onyx"
           cd "$RUNNER_TEMP"
-          ./onyx/bin/onyx-cli --exec 'SELECT COUNT(*) FROM telemetry' | tee onyx-smoke.log
+          ./onyx/bin/onyx-cli --exec 'SELECT COUNT(*) FROM telemetry' > onyx-smoke.log
+          cat onyx-smoke.log
           grep -F '8.000000' onyx-smoke.log
+          if ./onyx/bin/onyx-cli --unknown-option > onyx-invalid.log 2>&1; then
+            cat onyx-invalid.log
+            exit 1
+          fi
+          grep -F 'Unknown option' onyx-invalid.log
