@@ -51,11 +51,11 @@ void Repl::print_tables() {
     std::cout << "\n";
 }
 
-void Repl::load_csv_file(const std::string& path, const std::string& table_name) {
+bool Repl::load_csv_file(const std::string& path, const std::string& table_name) {
     std::ifstream file(path);
     if (!file.is_open()) {
         std::cerr << "Error: Could not open file: " << path << "\n";
-        return;
+        return false;
     }
     std::ostringstream ss;
     ss << file.rdbuf();
@@ -63,24 +63,27 @@ void Repl::load_csv_file(const std::string& path, const std::string& table_name)
     if (table) {
         engine_->catalog().register_table(table);
         std::cout << "Successfully loaded " << table->num_rows() << " rows into table '" << table_name << "'.\n\n";
-    } else {
-        std::cerr << "Error: Failed to parse CSV file.\n";
+        return true;
     }
+    std::cerr << "Error: Failed to parse CSV file.\n";
+    return false;
 }
 
-void Repl::execute_single_query(std::string_view sql) {
+bool Repl::execute_single_query(std::string_view sql) {
     std::string trimmed(sql);
     size_t first = trimmed.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return;
+    if (first == std::string::npos) return true;
     trimmed = trimmed.substr(first);
 
     if (trimmed.starts_with("EXPLAIN") || trimmed.starts_with("explain")) {
-        std::cout << engine_->explain_query(trimmed.substr(7)) << "\n";
-        return;
+        const std::string plan = engine_->explain_query(trimmed.substr(7));
+        std::cout << plan << "\n";
+        return !plan.starts_with("Explain Error:");
     }
 
     auto res = engine_->execute_query(sql);
     std::cout << res.to_formatted_output() << "\n";
+    return res.status.is_ok();
 }
 
 void Repl::run() {
