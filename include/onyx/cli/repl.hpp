@@ -11,8 +11,9 @@ public:
     ~Repl() = default;
 
     void run();
-    void execute_single_query(std::string_view sql);
-    void load_csv_file(const std::string& path, const std::string& table_name);
+    // Return false when the query or load fails.
+    bool execute_single_query(std::string_view sql);
+    bool load_csv_file(const std::string& path, const std::string& table_name);
 
 private:
     void print_banner();
