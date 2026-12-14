@@ -23,6 +23,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-14 ninja-build
+      - name: Verify Python client response contracts
+        run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p test_client.py -v
       - name: Build and test CPU emulation
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DONYX_FORCE_SIMT_EMULATION=ON

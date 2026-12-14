@@ -3,6 +3,16 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any, List
 
+def _read_object(response) -> Dict[str, Any]:
+    try:
+        data = json.loads(response.read().decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise ValueError("Expected a JSON object from Onyx") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object from Onyx")
+    return data
+
+
 class OnyxClient:
     """
     Client for interacting with the Onyx GPU query engine server.
@@ -22,8 +32,8 @@ class OnyxClient:
         )
         try:
             with urllib.request.urlopen(req) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.URLError as e:
+                return _read_object(response)
+        except (urllib.error.URLError, ValueError) as e:
             return {"status": "Error", "message": str(e)}
 
     def get_metrics(self) -> Dict[str, Any]:
@@ -33,8 +43,8 @@ class OnyxClient:
         url = f"{self.base_url}/metrics"
         try:
             with urllib.request.urlopen(url) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.URLError as e:
+                return _read_object(response)
+        except (urllib.error.URLError, ValueError) as e:
             return {"status": "Error", "message": str(e)}
 
     def list_tables(self) -> List[Dict[str, Any]]:
@@ -44,7 +54,9 @@ class OnyxClient:
         url = f"{self.base_url}/tables"
         try:
             with urllib.request.urlopen(url) as response:
-                data = json.loads(response.read().decode("utf-8"))
-                return data.get("tables", [])
-        except urllib.error.URLError:
+                tables = _read_object(response).get("tables", [])
+                if isinstance(tables, list) and all(isinstance(item, dict) for item in tables):
+                    return tables
+                return []
+        except (urllib.error.URLError, ValueError):
             return []
