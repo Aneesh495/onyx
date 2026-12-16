@@ -1,6 +1,6 @@
 import json
 import socket
-from typing import Dict, Any, Generator, Optional
+from typing import Dict, Any, Optional
 
 class OnyxStreamProducer:
     """
@@ -13,13 +13,14 @@ class OnyxStreamProducer:
         self.sock: Optional[socket.socket] = None
 
     def connect(self) -> None:
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.connect((self.host, self.port))
+        if self.sock is None:
+            self.sock = socket.create_connection((self.host, self.port))
 
     def emit_event(self, table_name: str, record: Dict[str, Any]) -> None:
+        if self.sock is None:
+            raise RuntimeError("Onyx stream producer is not connected")
         payload = json.dumps({"table": table_name, "record": record}) + "\n"
-        if self.sock:
-            self.sock.sendall(payload.encode("utf-8"))
+        self.sock.sendall(payload.encode("utf-8"))
 
     def close(self) -> None:
         if self.sock:
