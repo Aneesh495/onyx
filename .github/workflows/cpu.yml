@@ -29,6 +29,16 @@ jobs:
         run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p test_streaming.py -v
       - name: Verify Python DataFrame query composition
         run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p test_dataframe.py -v
+      - name: Verify Python wheel outside the checkout
+        run: |
+          python3 -m venv "$RUNNER_TEMP/onyx-build"
+          "$RUNNER_TEMP/onyx-build/bin/python" -m pip install wheel 'setuptools>=61'
+          "$RUNNER_TEMP/onyx-build/bin/python" -m pip wheel --no-deps --no-build-isolation ./python -w "$RUNNER_TEMP/onyx-wheel"
+          python3 scripts/check-wheel-description.py "$RUNNER_TEMP/onyx-wheel/"*.whl
+          python3 -m venv "$RUNNER_TEMP/onyx-installed"
+          "$RUNNER_TEMP/onyx-installed/bin/python" -m pip install --no-index --no-deps "$RUNNER_TEMP/onyx-wheel/"*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/onyx-installed/bin/python" -I -m unittest discover -s "$GITHUB_WORKSPACE/python/tests" -v
       - name: Build and test CPU emulation
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DONYX_FORCE_SIMT_EMULATION=ON
