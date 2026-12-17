@@ -20,7 +20,11 @@ class OnyxDataFrame:
 
     def filter(self, condition: str) -> "OnyxDataFrame":
         df = self._clone()
-        df._where_clause = condition
+        if condition:
+            df._where_clause = (
+                f"({self._where_clause}) AND ({condition})"
+                if self._where_clause else condition
+            )
         return df
 
     def limit(self, n: int) -> "OnyxDataFrame":

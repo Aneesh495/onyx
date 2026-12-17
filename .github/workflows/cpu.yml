@@ -27,6 +27,8 @@ jobs:
         run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p test_client.py -v
       - name: Verify Python stream producer lifecycle
         run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p test_streaming.py -v
+      - name: Verify Python DataFrame query composition
+        run: PYTHONPATH=python python3 -m unittest discover -s python/tests -p test_dataframe.py -v
       - name: Build and test CPU emulation
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DONYX_FORCE_SIMT_EMULATION=ON
