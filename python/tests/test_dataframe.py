@@ -10,6 +10,17 @@ class TestOnyxDataFrame(unittest.TestCase):
             "SELECT device_id, latency_us FROM telemetry WHERE temperature > 50.0 LIMIT 5;"
         )
 
+    def test_chained_filters_keep_both_conditions_and_group_or(self):
+        base = onyx.DataFrame("events")
+        either = base.filter("severity = 5 OR priority = 1")
+        combined = either.filter("active = 1")
+        self.assertEqual(
+            combined.to_sql(),
+            "SELECT * FROM events WHERE (severity = 5 OR priority = 1) AND (active = 1);",
+        )
+        self.assertEqual(either.to_sql(), "SELECT * FROM events WHERE severity = 5 OR priority = 1;")
+        self.assertEqual(base.to_sql(), "SELECT * FROM events;")
+
     def test_default_select_all(self):
         df = onyx.DataFrame("events")
         self.assertEqual(df.to_sql(), "SELECT * FROM events;")
