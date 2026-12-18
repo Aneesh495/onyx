@@ -19,7 +19,8 @@ class OnyxClient:
     """
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8080):
-        self.base_url = f"http://{host}:{port}"
+        authority = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        self.base_url = f"http://{authority}:{port}"
 
     def query(self, sql: str) -> Dict[str, Any]:
         """

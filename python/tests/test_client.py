@@ -7,6 +7,16 @@ from onyx.client import OnyxClient
 
 
 class ResponseContractTests(unittest.TestCase):
+    def test_request_authority_for_ipv6_and_named_hosts(self):
+        for host, authority in (("::1", "[::1]"), ("[::1]", "[::1]"),
+                                ("127.0.0.1", "127.0.0.1"), ("localhost", "localhost")):
+            with self.subTest(host=host):
+                client = OnyxClient(host=host, port=8123)
+                with patch("onyx.client.urllib.request.urlopen", return_value=io.BytesIO(b"{}")) as request:
+                    self.assertEqual(client.query("SELECT 1"), {})
+                self.assertEqual(request.call_args.args[0].full_url,
+                                 f"http://{authority}:8123/query")
+
     def test_query_and_metrics_keep_dictionary_contract(self):
         client = OnyxClient()
         for call, args in ((client.query, ("SELECT 1",)), (client.get_metrics, ())):
