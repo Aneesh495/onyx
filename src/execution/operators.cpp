@@ -27,6 +27,108 @@ void ScanExecutor::close([[maybe_unused]] ExecutionContext& ctx) {
     batch_cursor_ = 0;
 }
 
+
+namespace {
+
+enum class Truth { False, True, Unknown };
+
+struct EvalValue {
+    bool ok{false};
+    bool is_null{false};
+    double number{0.0};
+};
+
+EvalValue eval_value(const std::shared_ptr<sql::Expr>& expr, const storage::ColumnBatch& batch, size_t row, cudaStream_t stream) {
+    EvalValue out;
+    if (!expr) return out;
+    if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(expr)) {
+        out.ok = true;
+        if (lit->value().is_null()) {
+            out.is_null = true;
+        } else {
+            out.number = lit->value().as_double();
+        }
+        return out;
+    }
+    if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
+        auto col = batch.column(col_ref->column_name());
+        if (!col) return out;
+        if (col->is_on_device()) col->to_host(stream);
+        ScalarValue v = col->get_scalar(row);
+        out.ok = true;
+        if (v.is_null()) out.is_null = true;
+        else out.number = v.as_double();
+        return out;
+    }
+    return out;
+}
+
+bool is_comparison(sql::BinaryOp op) {
+    switch (op) {
+        case sql::BinaryOp::Equal:
+        case sql::BinaryOp::NotEqual:
+        case sql::BinaryOp::LessThan:
+        case sql::BinaryOp::LessThanOrEqual:
+        case sql::BinaryOp::GreaterThan:
+        case sql::BinaryOp::GreaterThanOrEqual:
+            return true;
+        default:
+            return false;
+    }
+}
+
+Truth eval_predicate(const std::shared_ptr<sql::Expr>& expr, const storage::ColumnBatch& batch, size_t row, cudaStream_t stream, bool& supported) {
+    auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr);
+    if (!bin) {
+        supported = false;
+        return Truth::Unknown;
+    }
+    if (bin->op() == sql::BinaryOp::And || bin->op() == sql::BinaryOp::Or) {
+        Truth left = eval_predicate(bin->left(), batch, row, stream, supported);
+        Truth right = eval_predicate(bin->right(), batch, row, stream, supported);
+        if (bin->op() == sql::BinaryOp::And) {
+            if (left == Truth::False || right == Truth::False) return Truth::False;
+            if (left == Truth::True && right == Truth::True) return Truth::True;
+            return Truth::Unknown;
+        }
+        if (left == Truth::True || right == Truth::True) return Truth::True;
+        if (left == Truth::False && right == Truth::False) return Truth::False;
+        return Truth::Unknown;
+    }
+    if (!is_comparison(bin->op())) {
+        supported = false;
+        return Truth::Unknown;
+    }
+    EvalValue left = eval_value(bin->left(), batch, row, stream);
+    EvalValue right = eval_value(bin->right(), batch, row, stream);
+    if (!left.ok || !right.ok) {
+        supported = false;
+        return Truth::Unknown;
+    }
+    if (left.is_null || right.is_null) return Truth::Unknown;
+    bool result = false;
+    switch (bin->op()) {
+        case sql::BinaryOp::Equal: result = left.number == right.number; break;
+        case sql::BinaryOp::NotEqual: result = left.number != right.number; break;
+        case sql::BinaryOp::LessThan: result = left.number < right.number; break;
+        case sql::BinaryOp::LessThanOrEqual: result = left.number <= right.number; break;
+        case sql::BinaryOp::GreaterThan: result = left.number > right.number; break;
+        case sql::BinaryOp::GreaterThanOrEqual: result = left.number >= right.number; break;
+        default: break;
+    }
+    return result ? Truth::True : Truth::False;
+}
+
+bool is_simple_column_literal(const std::shared_ptr<sql::Expr>& predicate) {
+    auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(predicate);
+    if (!bin || !is_comparison(bin->op())) return false;
+    auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(bin->left());
+    auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(bin->right());
+    return col_ref && lit;
+}
+
+} // namespace
+
 // FilterExecutor
 FilterExecutor::FilterExecutor(std::shared_ptr<planner::PhysicalFilter> plan, std::unique_ptr<PhysicalExecutor> child)
     : plan_(std::move(plan)), child_(std::move(child)) {}
@@ -39,6 +141,29 @@ std::shared_ptr<storage::ColumnBatch> FilterExecutor::next(ExecutionContext& ctx
     if (!child_) return nullptr;
     auto input_batch = child_->next(ctx);
     if (!input_batch || input_batch->num_rows() == 0) return nullptr;
+
+    if (!is_simple_column_literal(plan_->predicate())) {
+        size_t n = input_batch->num_rows();
+        std::vector<uint32_t> matched_ids;
+        matched_ids.reserve(n);
+        bool supported = true;
+        for (size_t i = 0; i < n; ++i) {
+            Truth t = eval_predicate(plan_->predicate(), *input_batch, i, ctx.stream(), supported);
+            if (!supported) break;
+            if (t == Truth::True) matched_ids.push_back(static_cast<uint32_t>(i));
+        }
+        if (supported) {
+            ctx.record_metric(OperatorMetrics{
+                .operator_name = "PhysicalFilter",
+                .input_rows = n,
+                .output_rows = matched_ids.size(),
+                .kernel_time_us = 0.0,
+                .memory_bytes_used = matched_ids.size() * sizeof(uint32_t)
+            });
+            if (matched_ids.empty()) return nullptr;
+            return input_batch->filter(matched_ids.data(), matched_ids.size(), ctx.stream());
+        }
+    }
 
     auto bin_expr = std::dynamic_pointer_cast<sql::BinaryExpr>(plan_->predicate());
     if (!bin_expr) return input_batch;
