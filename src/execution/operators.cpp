@@ -207,6 +207,8 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
     double accumulated_sum = 0.0;
     uint64_t accumulated_count = 0;
     size_t total_input_rows = 0;
+    double extreme = 0.0;
+    bool have_extreme = false;
 
     auto start_time = std::chrono::high_resolution_clock::now();
 
@@ -247,6 +249,23 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             }
             accumulated_sum += batch_sum;
             accumulated_count += batch_count;
+
+            std::string extreme_name = agg_func->function_name();
+            for (char& c : extreme_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (extreme_name == "min" || extreme_name == "max") {
+                if (col->is_on_device()) col->to_host(ctx.stream());
+                for (size_t i = 0; i < batch->num_rows(); ++i) {
+                    ScalarValue v = col->get_scalar(i);
+                    if (v.is_null()) continue;
+                    double d = v.as_double();
+                    if (!have_extreme) {
+                        extreme = d;
+                        have_extreme = true;
+                    } else if (extreme_name == "min" ? d < extreme : d > extreme) {
+                        extreme = d;
+                    }
+                }
+            }
         }
     }
 
@@ -270,6 +289,12 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
         } else if (fname == "avg") {
             double avg = accumulated_count > 0 ? (accumulated_sum / static_cast<double>(accumulated_count)) : 0.0;
             result_batch->column(0)->append_scalar(ScalarValue::make_float64(avg));
+        } else if (fname == "min" || fname == "max") {
+            if (have_extreme) {
+                result_batch->column(0)->append_scalar(ScalarValue::make_float64(extreme));
+            } else {
+                result_batch->column(0)->append_null();
+            }
         } else {
             result_batch->column(0)->append_scalar(ScalarValue::make_float64(accumulated_sum));
         }
