@@ -157,7 +157,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     if (has_aggregates) {
         std::vector<storage::Field> agg_fields;
         for (size_t i = 0; i < stmt.group_by.size(); ++i) {
-            agg_fields.push_back(storage::Field{"group_" + std::to_string(i), DataType(TypeId::INT64)});
+            agg_fields.push_back(storage::Field{"group_" + std::to_string(i), DataType(TypeId::FLOAT64)});
         }
         for (size_t i = 0; i < aggs.size(); ++i) {
             agg_fields.push_back(storage::Field{aggs[i]->function_name(), DataType(TypeId::FLOAT64)});

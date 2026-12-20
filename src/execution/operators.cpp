@@ -3,6 +3,8 @@
 #include "onyx/common/error.hpp"
 #include <algorithm>
 #include <chrono>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace onyx::execution {
@@ -408,6 +410,129 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
         .kernel_time_us = us,
         .memory_bytes_used = 128
     });
+
+    if (!plan_->group_exprs().empty()) {
+        struct AggState {
+            double sum = 0.0;
+            uint64_t count = 0;
+            double extreme = 0.0;
+            bool have_extreme = false;
+        };
+        struct GroupState {
+            std::vector<ScalarValue> keys;
+            std::vector<AggState> aggs;
+        };
+        std::vector<GroupState> groups;
+        std::unordered_map<std::string, size_t> group_index;
+
+        auto column_for = [](const std::shared_ptr<storage::ColumnBatch>& batch, const std::shared_ptr<sql::Expr>& expr) {
+            if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
+                return batch->column(col_ref->column_name());
+            }
+            return std::shared_ptr<storage::Column>{};
+        };
+
+        for (const auto& batch : input_batches) {
+            for (size_t row = 0; row < batch->num_rows(); ++row) {
+                std::vector<ScalarValue> keys;
+                std::string key;
+                for (const auto& group_expr : plan_->group_exprs()) {
+                    auto col = column_for(batch, group_expr);
+                    ScalarValue value = col ? col->get_scalar(row) : ScalarValue{};
+                    keys.push_back(value);
+                    key.push_back('\x1f');
+                    key += value.is_null() ? std::string("\x00NULL") : value.to_string();
+                }
+                auto found = group_index.find(key);
+                size_t idx;
+                if (found == group_index.end()) {
+                    idx = groups.size();
+                    group_index.emplace(key, idx);
+                    GroupState state;
+                    state.keys = std::move(keys);
+                    state.aggs.resize(plan_->agg_exprs().size());
+                    groups.push_back(std::move(state));
+                } else {
+                    idx = found->second;
+                }
+                auto& state = groups[idx];
+                for (size_t agg_idx = 0; agg_idx < plan_->agg_exprs().size(); ++agg_idx) {
+                    auto agg_func = plan_->agg_exprs()[agg_idx];
+                    auto& agg = state.aggs[agg_idx];
+                    std::string fname = agg_func->function_name();
+                    for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    bool count_star = agg_func->arguments().empty();
+                    if (!count_star) {
+                        if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
+                            if (col_ref->column_name() == "*") count_star = true;
+                        }
+                    }
+                    ScalarValue value;
+                    bool have_value = false;
+                    if (!count_star && !agg_func->arguments().empty()) {
+                        auto col = column_for(batch, agg_func->arguments()[0]);
+                        if (col) {
+                            value = col->get_scalar(row);
+                            have_value = !value.is_null();
+                        }
+                    }
+                    if (fname == "count") {
+                        if (count_star || have_value) agg.count += 1;
+                        continue;
+                    }
+                    if (!have_value) continue;
+                    double d = value.as_double();
+                    agg.sum += d;
+                    agg.count += 1;
+                    if (!agg.have_extreme) {
+                        agg.extreme = d;
+                        agg.have_extreme = true;
+                    } else if (fname == "min" ? d < agg.extreme : d > agg.extreme) {
+                        agg.extreme = d;
+                    }
+                }
+            }
+        }
+
+        auto grouped = std::make_shared<storage::ColumnBatch>(plan_->schema(), 0);
+        for (const auto& state : groups) {
+            for (size_t key_idx = 0; key_idx < state.keys.size(); ++key_idx) {
+                auto col = grouped->column(key_idx);
+                if (!col) continue;
+                if (state.keys[key_idx].is_null()) col->append_null();
+                else col->append_scalar(ScalarValue::make_float64(state.keys[key_idx].as_double()));
+            }
+            for (size_t agg_idx = 0; agg_idx < plan_->agg_exprs().size(); ++agg_idx) {
+                auto col = grouped->column(state.keys.size() + agg_idx);
+                if (!col) continue;
+                auto agg_func = plan_->agg_exprs()[agg_idx];
+                std::string fname = agg_func->function_name();
+                for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const auto& agg = state.aggs[agg_idx];
+                if (fname == "count") {
+                    col->append_scalar(ScalarValue::make_float64(static_cast<double>(agg.count)));
+                } else if (fname == "avg") {
+                    double avg = agg.count > 0 ? (agg.sum / static_cast<double>(agg.count)) : 0.0;
+                    col->append_scalar(ScalarValue::make_float64(avg));
+                } else if (fname == "min" || fname == "max") {
+                    if (agg.have_extreme) col->append_scalar(ScalarValue::make_float64(agg.extreme));
+                    else col->append_null();
+                } else {
+                    col->append_scalar(ScalarValue::make_float64(agg.sum));
+                }
+            }
+        }
+        grouped->set_num_rows(groups.size());
+        ctx.record_metric(OperatorMetrics{
+            .operator_name = "PhysicalAggregate",
+            .input_rows = total_input_rows,
+            .output_rows = groups.size(),
+            .kernel_time_us = us,
+            .memory_bytes_used = 128
+        });
+        emitted_ = true;
+        return grouped;
+    }
 
     auto result_batch = std::make_shared<storage::ColumnBatch>(plan_->schema(), 1);
     if (plan_->group_exprs().empty() && plan_->agg_exprs().size() > 1) {
