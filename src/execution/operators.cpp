@@ -2,6 +2,7 @@
 #include "onyx/kernels/kernel_launchers.hpp"
 #include "onyx/common/error.hpp"
 #include <chrono>
+#include <vector>
 
 namespace onyx::execution {
 
@@ -207,12 +208,14 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
     double accumulated_sum = 0.0;
     uint64_t accumulated_count = 0;
     size_t total_input_rows = 0;
+    std::vector<std::shared_ptr<storage::ColumnBatch>> input_batches;
 
     auto start_time = std::chrono::high_resolution_clock::now();
 
     while (auto batch = child_->next(ctx)) {
         if (batch->num_rows() == 0) continue;
         total_input_rows += batch->num_rows();
+        input_batches.push_back(batch);
 
         if (plan_->agg_exprs().empty()) continue;
         auto agg_func = plan_->agg_exprs()[0];
@@ -262,6 +265,53 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
     });
 
     auto result_batch = std::make_shared<storage::ColumnBatch>(plan_->schema(), 1);
+    if (plan_->group_exprs().empty() && plan_->agg_exprs().size() > 1) {
+        for (size_t agg_idx = 0; agg_idx < plan_->agg_exprs().size(); ++agg_idx) {
+            auto agg_func = plan_->agg_exprs()[agg_idx];
+            double sum = 0.0;
+            uint64_t count = 0;
+            for (const auto& batch : input_batches) {
+                std::shared_ptr<storage::Column> col = nullptr;
+                if (!agg_func->arguments().empty()) {
+                    if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
+                        col = batch->column(col_ref->column_name());
+                    }
+                }
+                if (!col && batch->num_columns() > 0) col = batch->column(0);
+                if (!col) continue;
+                double batch_sum = 0.0;
+                uint64_t batch_count = 0;
+                if (col->type().id == TypeId::FLOAT64) {
+                    kernels::launch_scalar_aggregate<double>(
+                        col->data<double>(), col->null_bitmap(), batch->num_rows(),
+                        &batch_sum, &batch_count, ctx.stream());
+                } else if (col->type().id == TypeId::INT64) {
+                    kernels::launch_scalar_aggregate<int64_t>(
+                        col->data<int64_t>(), col->null_bitmap(), batch->num_rows(),
+                        &batch_sum, &batch_count, ctx.stream());
+                } else if (col->type().id == TypeId::INT32) {
+                    kernels::launch_scalar_aggregate<int32_t>(
+                        col->data<int32_t>(), col->null_bitmap(), batch->num_rows(),
+                        &batch_sum, &batch_count, ctx.stream());
+                }
+                sum += batch_sum;
+                count += batch_count;
+            }
+            if (!result_batch->column(agg_idx)) continue;
+            std::string fname = agg_func->function_name();
+            for (char& c : fname) c = std::tolower(c);
+            if (fname == "count") {
+                result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(static_cast<double>(count)));
+            } else if (fname == "avg") {
+                double avg = count > 0 ? (sum / static_cast<double>(count)) : 0.0;
+                result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(avg));
+            } else {
+                result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(sum));
+            }
+        }
+        emitted_ = true;
+        return result_batch;
+    }
     if (!plan_->agg_exprs().empty() && result_batch->column(0)) {
         std::string fname = plan_->agg_exprs()[0]->function_name();
         for (char& c : fname) c = std::tolower(c);
