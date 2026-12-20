@@ -125,6 +125,7 @@ private:
     std::shared_ptr<planner::PhysicalLimit> plan_;
     std::unique_ptr<PhysicalExecutor> child_;
     size_t rows_emitted_{0};
+    size_t rows_skipped_{0};
 };
 
 class FusedPipelineExecutor : public PhysicalExecutor {

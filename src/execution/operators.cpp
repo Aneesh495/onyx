@@ -603,14 +603,32 @@ std::shared_ptr<storage::ColumnBatch> LimitExecutor::next(ExecutionContext& ctx)
     if (!child_ || (plan_->limit() >= 0 && rows_emitted_ >= static_cast<size_t>(plan_->limit()))) {
         return nullptr;
     }
-    auto batch = child_->next(ctx);
-    if (!batch) return nullptr;
+    const size_t offset = plan_->offset() > 0 ? static_cast<size_t>(plan_->offset()) : 0;
+    std::shared_ptr<storage::ColumnBatch> batch;
+    while (true) {
+        batch = child_->next(ctx);
+        if (!batch) return nullptr;
+        if (rows_skipped_ >= offset) break;
+        size_t remaining = offset - rows_skipped_;
+        if (batch->num_rows() <= remaining) {
+            rows_skipped_ += batch->num_rows();
+            continue;
+        }
+        size_t keep = batch->num_rows() - remaining;
+        std::vector<uint32_t> ids(keep);
+        for (size_t i = 0; i < keep; ++i) ids[i] = static_cast<uint32_t>(remaining + i);
+        batch = batch->filter(ids.data(), keep, ctx.stream());
+        rows_skipped_ = offset;
+        break;
+    }
 
-    size_t allowed = static_cast<size_t>(plan_->limit()) - rows_emitted_;
-    if (batch->num_rows() > allowed) {
-        std::vector<uint32_t> ids(allowed);
-        for (size_t i = 0; i < allowed; ++i) ids[i] = static_cast<uint32_t>(i);
-        batch = batch->filter(ids.data(), allowed, ctx.stream());
+    if (plan_->limit() >= 0) {
+        size_t allowed = static_cast<size_t>(plan_->limit()) - rows_emitted_;
+        if (batch->num_rows() > allowed) {
+            std::vector<uint32_t> ids(allowed);
+            for (size_t i = 0; i < allowed; ++i) ids[i] = static_cast<uint32_t>(i);
+            batch = batch->filter(ids.data(), allowed, ctx.stream());
+        }
     }
 
     rows_emitted_ += batch->num_rows();
@@ -620,6 +638,7 @@ std::shared_ptr<storage::ColumnBatch> LimitExecutor::next(ExecutionContext& ctx)
 void LimitExecutor::close(ExecutionContext& ctx) {
     if (child_) child_->close(ctx);
     rows_emitted_ = 0;
+    rows_skipped_ = 0;
 }
 
 // FusedPipelineExecutor

@@ -213,7 +213,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     }
 
     // LIMIT
-    if (stmt.limit_count >= 0) {
+    if (stmt.limit_count >= 0 || stmt.offset_count > 0) {
         plan = std::make_shared<LogicalLimit>(plan, stmt.limit_count, stmt.offset_count);
     }
 
