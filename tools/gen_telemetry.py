@@ -4,8 +4,9 @@ Synthetic Telemetry Generator for Onyx Benchmarking
 Generates realistic high-frequency telemetry records (CSV format).
 """
 
-import sys
+import argparse
 import random
+import sys
 import time
 
 def generate_telemetry(num_records: int, output_file: str):
@@ -28,7 +29,15 @@ def generate_telemetry(num_records: int, output_file: str):
     elapsed = time.time() - start
     print(f"Done in {elapsed:.2f}s ({num_records / elapsed:,.0f} records/sec)")
 
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description="Generate synthetic telemetry CSV records.")
+    parser.add_argument("count", nargs="?", type=int, default=100000, help="number of records to generate")
+    parser.add_argument("output", nargs="?", default="telemetry.csv", help="output CSV path")
+    args = parser.parse_args(argv)
+    if args.count < 0:
+        parser.error("count must be zero or greater")
+    return args
+
 if __name__ == "__main__":
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 100000
-    out = sys.argv[2] if len(sys.argv) > 2 else "telemetry.csv"
-    generate_telemetry(count, out)
+    args = parse_args(sys.argv[1:])
+    generate_telemetry(args.count, args.output)
