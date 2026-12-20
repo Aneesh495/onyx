@@ -164,8 +164,45 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         }
         plan = std::make_shared<LogicalAggregate>(
             plan, stmt.group_by, aggs, std::make_shared<storage::Schema>(std::move(agg_fields)));
-    } else {
-        // PROJECT
+    }
+
+    bool project_after_sort = false;
+    if (!has_aggregates) {
+        bool order_key_missing = false;
+        if (!stmt.order_by.empty()) {
+            for (const auto& item : stmt.order_by) {
+                auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr);
+                if (!col_ref) continue;
+                bool present = false;
+                for (const auto& selected : stmt.select_list) {
+                    if (auto selected_col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(selected.expr)) {
+                        if (selected_col->column_name() == "*") present = true;
+                        if (selected_col->column_name() == col_ref->column_name()) present = true;
+                    }
+                    if (!selected.alias.empty() && selected.alias == col_ref->column_name()) present = true;
+                }
+                if (!present) order_key_missing = true;
+            }
+        }
+        if (order_key_missing) {
+            project_after_sort = true;
+        } else {
+            std::vector<storage::Field> proj_fields;
+            for (const auto& item : stmt.select_list) {
+                std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
+                proj_fields.push_back(storage::Field{col_name, DataType(TypeId::FLOAT64)});
+            }
+            plan = std::make_shared<LogicalProject>(
+                plan, stmt.select_list, std::make_shared<storage::Schema>(std::move(proj_fields)));
+        }
+    }
+
+    // ORDER BY
+    if (!stmt.order_by.empty()) {
+        plan = std::make_shared<LogicalSort>(plan, stmt.order_by);
+    }
+
+    if (project_after_sort) {
         std::vector<storage::Field> proj_fields;
         for (const auto& item : stmt.select_list) {
             std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
@@ -173,11 +210,6 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         }
         plan = std::make_shared<LogicalProject>(
             plan, stmt.select_list, std::make_shared<storage::Schema>(std::move(proj_fields)));
-    }
-
-    // ORDER BY
-    if (!stmt.order_by.empty()) {
-        plan = std::make_shared<LogicalSort>(plan, stmt.order_by);
     }
 
     // LIMIT
