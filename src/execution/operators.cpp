@@ -1,6 +1,7 @@
 #include "onyx/execution/operator.hpp"
 #include "onyx/kernels/kernel_launchers.hpp"
 #include "onyx/common/error.hpp"
+#include <algorithm>
 #include <chrono>
 #include <vector>
 
@@ -447,10 +448,35 @@ void SortExecutor::open(ExecutionContext& ctx) {
 std::shared_ptr<storage::ColumnBatch> SortExecutor::next(ExecutionContext& ctx) {
     if (emitted_ || !child_) return nullptr;
 
-    // Collect all batches
+    // Collect all batches. Later batches used to be dropped, which lost rows
+    // whenever the input arrived in more than one batch.
     std::shared_ptr<storage::ColumnBatch> full_batch = nullptr;
+    std::vector<std::shared_ptr<storage::ColumnBatch>> batches;
     while (auto b = child_->next(ctx)) {
-        if (!full_batch) full_batch = b;
+        if (b->num_rows() == 0) continue;
+        batches.push_back(b);
+    }
+    if (!batches.empty()) {
+        full_batch = batches[0];
+        if (batches.size() > 1) {
+            size_t total = 0;
+            for (const auto& b : batches) total += b->num_rows();
+            auto combined = std::make_shared<storage::ColumnBatch>(batches[0]->schema(), 0);
+            for (size_t c = 0; c < batches[0]->num_columns(); ++c) {
+                for (const auto& b : batches) {
+                    auto src = b->column(c);
+                    if (!src) continue;
+                    if (src->is_on_device()) src->to_host(ctx.stream());
+                    for (size_t i = 0; i < b->num_rows(); ++i) {
+                        ScalarValue v = src->get_scalar(i);
+                        if (v.is_null()) combined->column(c)->append_null();
+                        else combined->column(c)->append_scalar(v);
+                    }
+                }
+            }
+            combined->set_num_rows(total);
+            full_batch = combined;
+        }
     }
 
     if (!full_batch || full_batch->num_rows() == 0) return nullptr;
@@ -459,12 +485,23 @@ std::shared_ptr<storage::ColumnBatch> SortExecutor::next(ExecutionContext& ctx) 
         auto item = plan_->order_by()[0];
         if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr)) {
             auto sort_col = full_batch->column(col_ref->column_name());
-            if (sort_col && sort_col->type().id == TypeId::INT32) {
+            if (sort_col) {
+                if (sort_col->is_on_device()) sort_col->to_host(ctx.stream());
                 std::vector<uint32_t> row_indices(full_batch->num_rows());
                 for (size_t i = 0; i < row_indices.size(); ++i) row_indices[i] = static_cast<uint32_t>(i);
 
-                kernels::launch_radix_sort<int32_t, uint32_t>(
-                    sort_col->data<int32_t>(), row_indices.data(), full_batch->num_rows(), item.ascending, ctx.stream());
+                const bool ascending = item.ascending;
+                std::stable_sort(row_indices.begin(), row_indices.end(), [&](uint32_t a, uint32_t b) {
+                    ScalarValue va = sort_col->get_scalar(a);
+                    ScalarValue vb = sort_col->get_scalar(b);
+                    if (va.is_null() || vb.is_null()) {
+                        if (va.is_null() && vb.is_null()) return false;
+                        return vb.is_null();
+                    }
+                    double da = va.as_double();
+                    double db = vb.as_double();
+                    return ascending ? da < db : da > db;
+                });
 
                 full_batch = full_batch->filter(row_indices.data(), row_indices.size(), ctx.stream());
             }
