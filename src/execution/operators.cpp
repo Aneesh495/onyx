@@ -208,6 +208,8 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
     double accumulated_sum = 0.0;
     uint64_t accumulated_count = 0;
     size_t total_input_rows = 0;
+    double extreme = 0.0;
+    bool have_extreme = false;
     std::vector<std::shared_ptr<storage::ColumnBatch>> input_batches;
 
     auto start_time = std::chrono::high_resolution_clock::now();
@@ -250,6 +252,23 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             }
             accumulated_sum += batch_sum;
             accumulated_count += batch_count;
+
+            std::string extreme_name = agg_func->function_name();
+            for (char& c : extreme_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (extreme_name == "min" || extreme_name == "max") {
+                if (col->is_on_device()) col->to_host(ctx.stream());
+                for (size_t i = 0; i < batch->num_rows(); ++i) {
+                    ScalarValue v = col->get_scalar(i);
+                    if (v.is_null()) continue;
+                    double d = v.as_double();
+                    if (!have_extreme) {
+                        extreme = d;
+                        have_extreme = true;
+                    } else if (extreme_name == "min" ? d < extreme : d > extreme) {
+                        extreme = d;
+                    }
+                }
+            }
         }
     }
 
@@ -270,6 +289,10 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             auto agg_func = plan_->agg_exprs()[agg_idx];
             double sum = 0.0;
             uint64_t count = 0;
+            double extreme = 0.0;
+            bool have_extreme = false;
+            std::string extreme_name = agg_func->function_name();
+            for (char& c : extreme_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             for (const auto& batch : input_batches) {
                 std::shared_ptr<storage::Column> col = nullptr;
                 if (!agg_func->arguments().empty()) {
@@ -296,6 +319,20 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                 }
                 sum += batch_sum;
                 count += batch_count;
+                if (extreme_name == "min" || extreme_name == "max") {
+                    if (col->is_on_device()) col->to_host(ctx.stream());
+                    for (size_t i = 0; i < batch->num_rows(); ++i) {
+                        ScalarValue v = col->get_scalar(i);
+                        if (v.is_null()) continue;
+                        double d = v.as_double();
+                        if (!have_extreme) {
+                            extreme = d;
+                            have_extreme = true;
+                        } else if (extreme_name == "min" ? d < extreme : d > extreme) {
+                            extreme = d;
+                        }
+                    }
+                }
             }
             if (!result_batch->column(agg_idx)) continue;
             std::string fname = agg_func->function_name();
@@ -305,6 +342,12 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             } else if (fname == "avg") {
                 double avg = count > 0 ? (sum / static_cast<double>(count)) : 0.0;
                 result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(avg));
+            } else if (fname == "min" || fname == "max") {
+                if (have_extreme) {
+                    result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(extreme));
+                } else {
+                    result_batch->column(agg_idx)->append_null();
+                }
             } else {
                 result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(sum));
             }
@@ -320,6 +363,12 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
         } else if (fname == "avg") {
             double avg = accumulated_count > 0 ? (accumulated_sum / static_cast<double>(accumulated_count)) : 0.0;
             result_batch->column(0)->append_scalar(ScalarValue::make_float64(avg));
+        } else if (fname == "min" || fname == "max") {
+            if (have_extreme) {
+                result_batch->column(0)->append_scalar(ScalarValue::make_float64(extreme));
+            } else {
+                result_batch->column(0)->append_null();
+            }
         } else {
             result_batch->column(0)->append_scalar(ScalarValue::make_float64(accumulated_sum));
         }
