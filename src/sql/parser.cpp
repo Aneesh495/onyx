@@ -181,6 +181,59 @@ std::shared_ptr<Expr> Parser::parse_expression(int min_precedence) {
     auto left = parse_primary();
 
     while (true) {
+        bool negated = false;
+        TokenType predicate = peek().type;
+        if (predicate == TokenType::Not && cursor_ + 1 < tokens_.size()) {
+            TokenType next = tokens_[cursor_ + 1].type;
+            if (next == TokenType::Between || next == TokenType::In) {
+                negated = true;
+                predicate = next;
+            }
+        }
+        if ((predicate == TokenType::Between || predicate == TokenType::In) && 3 > min_precedence) {
+            if (negated) advance();
+            advance(); // consume BETWEEN or IN
+            if (predicate == TokenType::Between) {
+                auto low = parse_expression(3);
+                consume(TokenType::And, "Expected 'AND' in BETWEEN predicate");
+                auto high = parse_expression(3);
+                if (!negated) {
+                    auto ge = std::make_shared<BinaryExpr>(left, BinaryOp::GreaterThanOrEqual, low);
+                    auto le = std::make_shared<BinaryExpr>(left, BinaryOp::LessThanOrEqual, high);
+                    left = std::make_shared<BinaryExpr>(ge, BinaryOp::And, le);
+                } else {
+                    auto lt = std::make_shared<BinaryExpr>(left, BinaryOp::LessThan, low);
+                    auto gt = std::make_shared<BinaryExpr>(left, BinaryOp::GreaterThan, high);
+                    left = std::make_shared<BinaryExpr>(lt, BinaryOp::Or, gt);
+                }
+            } else {
+                consume(TokenType::LeftParen, "Expected '(' after IN");
+                std::vector<std::shared_ptr<Expr>> values;
+                if (!check(TokenType::RightParen)) {
+                    do {
+                        values.push_back(parse_expression(0));
+                    } while (match(TokenType::Comma));
+                }
+                consume(TokenType::RightParen, "Expected ')' after IN list");
+                if (values.empty()) {
+                    throw ParserException("IN list cannot be empty");
+                }
+                std::shared_ptr<Expr> combined;
+                for (const auto& value : values) {
+                    auto cmp = std::make_shared<BinaryExpr>(
+                        left, negated ? BinaryOp::NotEqual : BinaryOp::Equal, value);
+                    if (!combined) {
+                        combined = cmp;
+                    } else {
+                        combined = std::make_shared<BinaryExpr>(
+                            combined, negated ? BinaryOp::And : BinaryOp::Or, cmp);
+                    }
+                }
+                left = combined;
+            }
+            continue;
+        }
+
         TokenType op_type = peek().type;
         int prec = get_precedence(op_type);
         if (prec <= min_precedence) {
