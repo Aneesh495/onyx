@@ -28,6 +28,10 @@ class OnyxDataFrame:
         return df
 
     def limit(self, n: int) -> "OnyxDataFrame":
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise TypeError("row limit must be an integer")
+        if not 0 <= n <= (1 << 63) - 1:
+            raise ValueError("row limit must fit a nonnegative signed 64-bit integer")
         df = self._clone()
         df._limit_count = n
         return df

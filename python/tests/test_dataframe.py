@@ -21,6 +21,18 @@ class TestOnyxDataFrame(unittest.TestCase):
         self.assertEqual(either.to_sql(), "SELECT * FROM events WHERE severity = 5 OR priority = 1;")
         self.assertEqual(base.to_sql(), "SELECT * FROM events;")
 
+    def test_invalid_row_limits_fail_before_generating_query_text(self):
+        df = onyx.DataFrame("events")
+        for value in (False, True, 2.5, "5", None):
+            with self.subTest(value=value), self.assertRaises(TypeError):
+                df.limit(value)
+        for value in (-1, 1 << 63):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                df.limit(value)
+        self.assertEqual(df.limit(0).to_sql(), "SELECT * FROM events LIMIT 0;")
+        self.assertIn("LIMIT 9223372036854775807;", df.limit((1 << 63) - 1).to_sql())
+        self.assertEqual(df.to_sql(), "SELECT * FROM events;")
+
     def test_default_select_all(self):
         df = onyx.DataFrame("events")
         self.assertEqual(df.to_sql(), "SELECT * FROM events;")
