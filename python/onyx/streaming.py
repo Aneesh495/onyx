@@ -19,7 +19,7 @@ class OnyxStreamProducer:
     def emit_event(self, table_name: str, record: Dict[str, Any]) -> None:
         if self.sock is None:
             raise RuntimeError("Onyx stream producer is not connected")
-        payload = json.dumps({"table": table_name, "record": record}) + "\n"
+        payload = json.dumps({"table": table_name, "record": record}, allow_nan=False) + "\n"
         self.sock.sendall(payload.encode("utf-8"))
 
     def close(self) -> None:
