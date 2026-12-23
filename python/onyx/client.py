@@ -1,11 +1,34 @@
 import json
+import math
 import urllib.request
 import urllib.error
 from typing import Dict, Any, List
 
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def _reject_constant(text):
+    raise ValueError(f"non-standard JSON constant: {text}")
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON member")
+        result[key] = value
+    return result
+
+
 def _read_object(response) -> Dict[str, Any]:
     try:
-        data = json.loads(response.read().decode("utf-8"))
+        data = json.loads(response.read().decode("utf-8"),
+                          parse_float=_finite_float, parse_constant=_reject_constant,
+                          object_pairs_hook=_unique_object)
     except (UnicodeError, ValueError) as exc:
         raise ValueError("Expected a JSON object from Onyx") from exc
     if not isinstance(data, dict):
