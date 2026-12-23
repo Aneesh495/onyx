@@ -37,3 +37,22 @@ class ResponseContractTests(unittest.TestCase):
                     self.assertEqual(client.list_tables(), [])
         with patch("onyx.client.urllib.request.urlopen", return_value=io.BytesIO(b'{"tables":[{"name":"telemetry"}]}')):
             self.assertEqual(client.list_tables(), [{"name": "telemetry"}])
+
+    def test_reject_nonfinite_and_ambiguous_response_json(self):
+        client = OnyxClient()
+        invalid = (b'{"rows":[NaN]}', b'{"rows":[Infinity]}',
+                   b'{"rows":[-Infinity]}', b'{"rows":[1e309]}',
+                   b'{"rows":1,"rows":2}', b'{"rows":[{"x":1,"x":2}]}')
+        for payload in invalid:
+            for call, args in ((client.query, ("SELECT 1",)), (client.get_metrics, ())):
+                with self.subTest(call=call.__name__, payload=payload):
+                    with patch("onyx.client.urllib.request.urlopen", return_value=io.BytesIO(payload)):
+                        result = call(*args)
+                    self.assertEqual(result["status"], "Error")
+                    self.assertIn("JSON object", result["message"])
+        with patch("onyx.client.urllib.request.urlopen",
+                   return_value=io.BytesIO(b'{"tables":[{"name":"t","size":NaN}]}')):
+            self.assertEqual(client.list_tables(), [])
+        with patch("onyx.client.urllib.request.urlopen",
+                   return_value=io.BytesIO(b'{"rows":[1e-10,3.5,2]}')):
+            self.assertEqual(client.query("SELECT 1"), {"rows": [1e-10, 3.5, 2]})
