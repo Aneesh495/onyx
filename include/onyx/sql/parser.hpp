@@ -22,6 +22,7 @@ private:
     Token consume(TokenType type, std::string_view error_msg);
 
     std::shared_ptr<Expr> parse_primary();
+    std::shared_ptr<Expr> parse_case();
     std::shared_ptr<Expr> parse_unary();
     std::shared_ptr<FunctionCallExpr> parse_function_call(std::string func_name);
     std::shared_ptr<WindowExpr> parse_window_clause(std::shared_ptr<FunctionCallExpr> func_call);
