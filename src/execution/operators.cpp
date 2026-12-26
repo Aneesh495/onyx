@@ -506,6 +506,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (value < 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(std::sqrt(value));
         }
+        if (fname == "power" || fname == "pow") {
+            if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            ScalarValue exponent = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (exponent.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(std::pow(arg.as_double(), exponent.as_double()));
+        }
         if (fname == "repeat") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::STRING));
