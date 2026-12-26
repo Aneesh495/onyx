@@ -135,6 +135,7 @@ public:
     SelectStatement() = default;
 
     std::vector<SelectItem> select_list;
+    bool distinct{false};
     std::string from_table;
     std::string from_alias;
     std::vector<JoinClause> joins;

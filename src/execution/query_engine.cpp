@@ -5,6 +5,8 @@
 #include "onyx/common/logger.hpp"
 #include "onyx/common/error.hpp"
 #include <sstream>
+#include <unordered_set>
+#include <vector>
 #include <chrono>
 
 namespace onyx::execution {
@@ -49,6 +51,12 @@ QueryResult QueryEngine::execute_query(std::string_view sql) {
         }
 
         // Step 2: Logical Planning
+        int64_t saved_limit = stmt->limit_count;
+        int64_t saved_offset = stmt->offset_count;
+        if (stmt->distinct) {
+            stmt->limit_count = -1;
+            stmt->offset_count = 0;
+        }
         auto logical_plan = planner::LogicalPlanBuilder::build(*stmt, catalog_);
         result.logical_plan_str = logical_plan->to_string();
 
@@ -74,6 +82,45 @@ QueryResult QueryEngine::execute_query(std::string_view sql) {
 
         PipelineExecutor pipeline(std::move(executor));
         result.table = pipeline.execute(ctx);
+        if (stmt->distinct && result.table) {
+            std::unordered_set<std::string> seen;
+            auto deduped = std::make_shared<storage::Table>(result.table->name(), result.table->schema());
+            std::vector<std::shared_ptr<storage::ColumnBatch>> kept_batches;
+            for (const auto& batch : result.table->batches()) {
+                std::vector<uint32_t> ids;
+                for (size_t row = 0; row < batch->num_rows(); ++row) {
+                    std::string key;
+                    for (size_t col = 0; col < batch->num_columns(); ++col) {
+                        auto column = batch->column(col);
+                        ScalarValue value = column ? column->get_scalar(row) : ScalarValue{};
+                        key.push_back('');
+                        key += value.is_null() ? std::string("NULL") : value.to_string();
+                    }
+                    if (seen.insert(key).second) ids.push_back(static_cast<uint32_t>(row));
+                }
+                if (!ids.empty()) {
+                    kept_batches.push_back(batch->filter(ids.data(), ids.size(), stream));
+                }
+            }
+            size_t skip = saved_offset > 0 ? static_cast<size_t>(saved_offset) : 0;
+            size_t limit = saved_limit >= 0 ? static_cast<size_t>(saved_limit) : static_cast<size_t>(-1);
+            size_t emitted = 0;
+            for (auto& batch : kept_batches) {
+                std::vector<uint32_t> ids;
+                for (size_t row = 0; row < batch->num_rows(); ++row) {
+                    if (skip > 0) {
+                        --skip;
+                        continue;
+                    }
+                    if (saved_limit >= 0 && emitted >= limit) break;
+                    ids.push_back(static_cast<uint32_t>(row));
+                    ++emitted;
+                }
+                if (!ids.empty()) deduped->append_batch(batch->filter(ids.data(), ids.size(), stream));
+                if (saved_limit >= 0 && emitted >= limit) break;
+            }
+            result.table = deduped;
+        }
         result.metrics = ctx.metrics();
         result.kernel_time_us = ctx.total_kernel_time_us();
         result.status = Status::ok();

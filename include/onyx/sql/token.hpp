@@ -20,6 +20,7 @@ enum class TokenType : uint16_t {
     Group,
     By,
     Having,
+    Distinct,
     Order,
     Asc,
     Desc,
