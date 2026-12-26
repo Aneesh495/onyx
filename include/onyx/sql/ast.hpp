@@ -20,7 +20,8 @@ enum class BinaryOp : uint8_t {
     GreaterThanOrEqual,
     And,
     Or,
-    Like
+    Like,
+    NotLike
 };
 
 class Expr {

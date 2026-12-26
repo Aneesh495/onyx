@@ -134,7 +134,7 @@ Truth eval_predicate(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
         if (left == Truth::False && right == Truth::False) return Truth::False;
         return Truth::Unknown;
     }
-    if (bin->op() == sql::BinaryOp::Like) {
+    if (bin->op() == sql::BinaryOp::Like || bin->op() == sql::BinaryOp::NotLike) {
         EvalValue left = eval_value(bin->left(), batch, row, stream);
         EvalValue right = eval_value(bin->right(), batch, row, stream);
         if (!left.ok || !right.ok) {
@@ -163,7 +163,9 @@ Truth eval_predicate(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
             }
             prev.swap(cur);
         }
-        return prev[pattern.size()] ? Truth::True : Truth::False;
+        bool matched = prev[pattern.size()];
+        if (bin->op() == sql::BinaryOp::NotLike) matched = !matched;
+        return matched ? Truth::True : Truth::False;
     }
     if (!is_comparison(bin->op())) {
         supported = false;
@@ -231,7 +233,7 @@ std::shared_ptr<storage::ColumnBatch> FilterExecutor::next(ExecutionContext& ctx
         if (simple) {
             auto ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(simple->left());
             auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(simple->right());
-            if (simple->op() == sql::BinaryOp::Like) scalar_filter = true;
+            if (simple->op() == sql::BinaryOp::Like || simple->op() == sql::BinaryOp::NotLike) scalar_filter = true;
             if (ref) {
                 auto col = input_batch->column(ref->column_name());
                 if (col && col->type().id == TypeId::STRING) scalar_filter = true;
