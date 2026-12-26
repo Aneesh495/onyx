@@ -357,6 +357,26 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             outputs.push_back(SelectOutput{item.expr, name});
         }
         for (auto& item : order_by) {
+            if (has_aggregates) {
+                if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr)) {
+                    for (const auto& selected : stmt.select_list) {
+                        if (selected.alias.empty() || selected.alias != col->column_name()) continue;
+                        std::string target = selected.alias;
+                        if (plan && plan->schema() && plan->schema()->find_field_idx(target) < 0) {
+                            if (auto selected_col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(selected.expr)) {
+                                target = selected_col->column_name();
+                            } else if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(selected.expr)) {
+                                target = func->function_name();
+                            } else {
+                                item.expr = selected.expr;
+                                target.clear();
+                            }
+                        }
+                        if (!target.empty()) item.expr = std::make_shared<sql::ColumnRefExpr>(target);
+                        break;
+                    }
+                }
+            }
             auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(item.expr);
             if (!lit || lit->value().type().id != TypeId::INT64) continue;
             long long ordinal = static_cast<long long>(lit->value().as_double());
