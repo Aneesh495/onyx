@@ -522,6 +522,17 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
         }
+        if (fname == "instr") {
+            if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
+                return ScalarValue::null(DataType(TypeId::FLOAT64));
+            }
+            ScalarValue needle = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (needle.is_null() || needle.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            size_t pos = arg.get<std::string>().find(needle.get<std::string>());
+            if (pos == std::string::npos) return ScalarValue::make_float64(0.0);
+            return ScalarValue::make_float64(static_cast<double>(pos + 1));
+        }
+        }
         if (fname == "repeat") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::STRING));
