@@ -392,6 +392,18 @@ void FilterExecutor::close(ExecutionContext& ctx) {
 
 ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const storage::ColumnBatch& batch, size_t row, cudaStream_t stream) {
     if (!expr) return ScalarValue::null(DataType(TypeId::FLOAT64));
+    if (auto case_expr = std::dynamic_pointer_cast<sql::CaseExpr>(expr)) {
+        for (const auto& branch : case_expr->branches()) {
+            ScalarValue condition = eval_select_expr(branch.first, batch, row, stream);
+            if (!condition.is_null() && condition.as_double() != 0.0) {
+                return eval_select_expr(branch.second, batch, row, stream);
+            }
+        }
+        if (case_expr->else_expr()) {
+            return eval_select_expr(case_expr->else_expr(), batch, row, stream);
+        }
+        return ScalarValue::null(DataType(TypeId::FLOAT64));
+    }
     if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(expr)) return lit->value();
     if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
         auto col = batch.column(col_ref->column_name());

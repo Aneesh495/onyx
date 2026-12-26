@@ -1,3 +1,4 @@
+#include <cctype>
 #include "onyx/sql/parser.hpp"
 #include "onyx/common/error.hpp"
 #include <stdexcept>
@@ -112,6 +113,14 @@ static std::shared_ptr<Expr> negate_predicate(const std::shared_ptr<Expr>& expr)
     }
 }
 
+
+static bool identifier_is(const Token& tok, const char* word) {
+    if (tok.type != TokenType::Identifier) return false;
+    std::string text = tok.text;
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text == word;
+}
+
 std::shared_ptr<Expr> Parser::parse_primary() {
     if (match(TokenType::IntegerLiteral)) {
         int64_t val = std::stoll(tokens_[cursor_ - 1].text);
@@ -141,6 +150,11 @@ std::shared_ptr<Expr> Parser::parse_primary() {
         match(TokenType::Left);
         auto func = parse_function_call("left");
         return func;
+    }
+
+    if (check(TokenType::Identifier) && identifier_is(peek(), "case")) {
+        advance();
+        return parse_case();
     }
 
     if (match(TokenType::Identifier)) {
@@ -180,6 +194,41 @@ std::shared_ptr<Expr> Parser::parse_primary() {
     }
 
     throw ParserException("Unexpected token in primary expression: " + peek().to_string());
+}
+
+
+std::shared_ptr<Expr> Parser::parse_case() {
+    std::shared_ptr<Expr> operand;
+    if (!(check(TokenType::Identifier) && identifier_is(peek(), "when"))) {
+        operand = parse_expression(0);
+    }
+    std::vector<std::pair<std::shared_ptr<Expr>, std::shared_ptr<Expr>>> branches;
+    while (check(TokenType::Identifier) && identifier_is(peek(), "when")) {
+        advance();
+        auto condition = parse_expression(0);
+        if (!(check(TokenType::Identifier) && identifier_is(peek(), "then"))) {
+            throw ParserException("Expected THEN in CASE expression");
+        }
+        advance();
+        auto result = parse_expression(0);
+        if (operand) {
+            condition = std::make_shared<BinaryExpr>(operand, BinaryOp::Equal, condition);
+        }
+        branches.emplace_back(std::move(condition), std::move(result));
+    }
+    if (branches.empty()) {
+        throw ParserException("CASE requires at least one WHEN clause");
+    }
+    std::shared_ptr<Expr> else_expr;
+    if (check(TokenType::Identifier) && identifier_is(peek(), "else")) {
+        advance();
+        else_expr = parse_expression(0);
+    }
+    if (!(check(TokenType::Identifier) && identifier_is(peek(), "end"))) {
+        throw ParserException("Expected END after CASE expression");
+    }
+    advance();
+    return std::make_shared<CaseExpr>(std::move(branches), std::move(else_expr));
 }
 
 std::shared_ptr<FunctionCallExpr> Parser::parse_function_call(std::string func_name) {
@@ -428,6 +477,9 @@ std::shared_ptr<SelectStatement> Parser::parse_statement() {
     }
 
     match(TokenType::Semicolon);
+    if (!check(TokenType::EndOfFile)) {
+        throw ParserException("Unexpected token after statement: " + peek().to_string());
+    }
     return stmt;
 }
 

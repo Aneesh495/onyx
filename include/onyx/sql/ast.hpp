@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <utility>
 
 namespace onyx::sql {
 
@@ -129,6 +130,24 @@ private:
     std::vector<std::shared_ptr<Expr>> partition_by_;
     std::vector<std::pair<std::shared_ptr<Expr>, bool>> order_by_;
     uint32_t preceding_rows_{0};
+};
+
+
+class CaseExpr : public Expr {
+public:
+    CaseExpr(std::vector<std::pair<std::shared_ptr<Expr>, std::shared_ptr<Expr>>> branches,
+             std::shared_ptr<Expr> else_expr)
+        : branches_(std::move(branches)), else_expr_(std::move(else_expr)) {}
+
+    [[nodiscard]] const std::vector<std::pair<std::shared_ptr<Expr>, std::shared_ptr<Expr>>>& branches() const noexcept {
+        return branches_;
+    }
+    [[nodiscard]] const std::shared_ptr<Expr>& else_expr() const noexcept { return else_expr_; }
+    [[nodiscard]] std::string to_string() const override;
+
+private:
+    std::vector<std::pair<std::shared_ptr<Expr>, std::shared_ptr<Expr>>> branches_;
+    std::shared_ptr<Expr> else_expr_;
 };
 
 struct SelectItem {
