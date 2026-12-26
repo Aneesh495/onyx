@@ -383,6 +383,14 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
     if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
         std::string fname = func->function_name();
         for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
+            auto col = batch.column(func->function_name());
+            if (!col) col = batch.column(fname);
+            if (col) {
+                if (col->is_on_device()) col->to_host(stream);
+                return col->get_scalar(row);
+            }
+        }
         if (func->arguments().empty()) return ScalarValue::null(DataType(TypeId::FLOAT64));
         ScalarValue arg = eval_select_expr(func->arguments()[0], batch, row, stream);
         if (arg.is_null()) return arg;
@@ -397,6 +405,19 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
+        }
+        if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
+            auto col = batch.column(func->function_name());
+            if (!col) {
+                std::string upper = func->function_name();
+                for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                col = batch.column(upper);
+            }
+            if (!col) col = batch.column(fname);
+            if (col) {
+                if (col->is_on_device()) col->to_host(stream);
+                return col->get_scalar(row);
+            }
         }
         return ScalarValue::null(DataType(TypeId::FLOAT64));
     }
