@@ -44,6 +44,36 @@ static std::shared_ptr<sql::Expr> rewrite_grouped_expr(
 }
 
 
+
+static bool expr_yields_string(
+    const std::shared_ptr<sql::Expr>& expr,
+    const std::shared_ptr<storage::Schema>& schema) {
+    if (!expr) return false;
+    if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(expr)) {
+        return lit->value().type().id == TypeId::STRING;
+    }
+    if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
+        if (!schema) return false;
+        int idx = schema->find_field_idx(col->column_name());
+        return idx >= 0 && schema->field(static_cast<size_t>(idx)).type.id == TypeId::STRING;
+    }
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        std::string fname = func->function_name();
+        for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring" ||
+               fname == "trim" || fname == "ltrim" || fname == "rtrim" || fname == "replace" ||
+               fname == "concat" || fname == "reverse" || fname == "right" || fname == "lpad" ||
+               fname == "rpad" || fname == "repeat" || fname == "left";
+    }
+    if (auto case_expr = std::dynamic_pointer_cast<sql::CaseExpr>(expr)) {
+        for (const auto& branch : case_expr->branches()) {
+            if (expr_yields_string(branch.second, schema)) return true;
+        }
+        return expr_yields_string(case_expr->else_expr(), schema);
+    }
+    return false;
+}
+
 static void collect_nested_aggregates(
     const std::shared_ptr<sql::Expr>& expr,
     std::vector<std::shared_ptr<sql::FunctionCallExpr>>& aggs) {
@@ -312,6 +342,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 }
                 std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
                 TypeId projected = TypeId::FLOAT64;
+                if (expr_yields_string(item.expr, plan ? plan->schema() : nullptr)) projected = TypeId::STRING;
                 if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(item.expr)) {
                     if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
                 }
@@ -433,6 +464,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             }
             std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
             TypeId projected = TypeId::FLOAT64;
+                if (expr_yields_string(item.expr, plan ? plan->schema() : nullptr)) projected = TypeId::STRING;
             if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(item.expr)) {
                 if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
             }
