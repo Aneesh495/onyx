@@ -655,6 +655,8 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
     size_t total_input_rows = 0;
     double extreme = 0.0;
     bool have_extreme = false;
+    std::string extreme_text;
+    bool have_extreme_text = false;
     std::vector<std::shared_ptr<storage::ColumnBatch>> input_batches;
 
     auto start_time = std::chrono::high_resolution_clock::now();
@@ -694,6 +696,11 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                 kernels::launch_scalar_aggregate<int32_t>(
                     col->data<int32_t>(), col->null_bitmap(), batch->num_rows(),
                     &batch_sum, &batch_count, ctx.stream());
+            } else if (col->type().id == TypeId::STRING) {
+                if (col->is_on_device()) col->to_host(ctx.stream());
+                for (size_t i = 0; i < batch->num_rows(); ++i) {
+                    if (!col->get_scalar(i).is_null()) batch_count += 1;
+                }
             }
             accumulated_sum += batch_sum;
             accumulated_count += batch_count;
@@ -705,6 +712,16 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                 for (size_t i = 0; i < batch->num_rows(); ++i) {
                     ScalarValue v = col->get_scalar(i);
                     if (v.is_null()) continue;
+                    if (col->type().id == TypeId::STRING) {
+                        std::string text = v.get<std::string>();
+                        if (!have_extreme_text) {
+                            extreme_text = std::move(text);
+                            have_extreme_text = true;
+                        } else if (extreme_name == "min" ? text < extreme_text : text > extreme_text) {
+                            extreme_text = std::move(text);
+                        }
+                        continue;
+                    }
                     double d = v.as_double();
                     if (!have_extreme) {
                         extreme = d;
@@ -734,6 +751,8 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             uint64_t count = 0;
             double extreme = 0.0;
             bool have_extreme = false;
+            std::string extreme_text;
+            bool have_extreme_text = false;
         };
         struct GroupState {
             std::vector<ScalarValue> keys;
@@ -798,6 +817,16 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                         continue;
                     }
                     if (!have_value) continue;
+                    if (value.type().id == TypeId::STRING) {
+                        std::string text = value.get<std::string>();
+                        if (!agg.have_extreme_text) {
+                            agg.extreme_text = std::move(text);
+                            agg.have_extreme_text = true;
+                        } else if (fname == "min" ? text < agg.extreme_text : text > agg.extreme_text) {
+                            agg.extreme_text = std::move(text);
+                        }
+                        continue;
+                    }
                     double d = value.as_double();
                     agg.sum += d;
                     agg.count += 1;
@@ -832,7 +861,10 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                     double avg = agg.count > 0 ? (agg.sum / static_cast<double>(agg.count)) : 0.0;
                     col->append_scalar(ScalarValue::make_float64(avg));
                 } else if (fname == "min" || fname == "max") {
-                    if (agg.have_extreme) col->append_scalar(ScalarValue::make_float64(agg.extreme));
+                    if (col->type().id == TypeId::STRING) {
+                        if (agg.have_extreme_text) col->append_scalar(ScalarValue::make_string(agg.extreme_text));
+                        else col->append_null();
+                    } else if (agg.have_extreme) col->append_scalar(ScalarValue::make_float64(agg.extreme));
                     else col->append_null();
                 } else {
                     col->append_scalar(ScalarValue::make_float64(agg.sum));
@@ -859,6 +891,8 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             uint64_t count = 0;
             double extreme = 0.0;
             bool have_extreme = false;
+            std::string extreme_text;
+            bool have_extreme_text = false;
             std::string extreme_name = agg_func->function_name();
             for (char& c : extreme_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             for (const auto& batch : input_batches) {
@@ -884,6 +918,11 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                     kernels::launch_scalar_aggregate<int32_t>(
                         col->data<int32_t>(), col->null_bitmap(), batch->num_rows(),
                         &batch_sum, &batch_count, ctx.stream());
+                } else if (col->type().id == TypeId::STRING) {
+                    if (col->is_on_device()) col->to_host(ctx.stream());
+                    for (size_t i = 0; i < batch->num_rows(); ++i) {
+                        if (!col->get_scalar(i).is_null()) batch_count += 1;
+                    }
                 }
                 sum += batch_sum;
                 count += batch_count;
@@ -892,6 +931,16 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                     for (size_t i = 0; i < batch->num_rows(); ++i) {
                         ScalarValue v = col->get_scalar(i);
                         if (v.is_null()) continue;
+                        if (col->type().id == TypeId::STRING) {
+                            std::string text = v.get<std::string>();
+                            if (!have_extreme_text) {
+                                extreme_text = std::move(text);
+                                have_extreme_text = true;
+                            } else if (extreme_name == "min" ? text < extreme_text : text > extreme_text) {
+                                extreme_text = std::move(text);
+                            }
+                            continue;
+                        }
                         double d = v.as_double();
                         if (!have_extreme) {
                             extreme = d;
@@ -911,10 +960,14 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                 double avg = count > 0 ? (sum / static_cast<double>(count)) : 0.0;
                 result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(avg));
             } else if (fname == "min" || fname == "max") {
-                if (have_extreme) {
-                    result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(extreme));
+                auto out = result_batch->column(agg_idx);
+                if (out->type().id == TypeId::STRING) {
+                    if (have_extreme_text) out->append_scalar(ScalarValue::make_string(extreme_text));
+                    else out->append_null();
+                } else if (have_extreme) {
+                    out->append_scalar(ScalarValue::make_float64(extreme));
                 } else {
-                    result_batch->column(agg_idx)->append_null();
+                    out->append_null();
                 }
             } else {
                 result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(sum));
@@ -932,10 +985,14 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             double avg = accumulated_count > 0 ? (accumulated_sum / static_cast<double>(accumulated_count)) : 0.0;
             result_batch->column(0)->append_scalar(ScalarValue::make_float64(avg));
         } else if (fname == "min" || fname == "max") {
-            if (have_extreme) {
-                result_batch->column(0)->append_scalar(ScalarValue::make_float64(extreme));
+            auto out = result_batch->column(0);
+            if (out->type().id == TypeId::STRING) {
+                if (have_extreme_text) out->append_scalar(ScalarValue::make_string(extreme_text));
+                else out->append_null();
+            } else if (have_extreme) {
+                out->append_scalar(ScalarValue::make_float64(extreme));
             } else {
-                result_batch->column(0)->append_null();
+                out->append_null();
             }
         } else {
             result_batch->column(0)->append_scalar(ScalarValue::make_float64(accumulated_sum));
