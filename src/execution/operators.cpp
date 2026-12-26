@@ -60,6 +60,29 @@ EvalValue eval_value(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
         return out;
     }
     if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        std::string fname = func->function_name();
+        for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if ((fname == "upper" || fname == "lower" || fname == "length") && !func->arguments().empty()) {
+            EvalValue arg = eval_value(func->arguments()[0], batch, row, stream);
+            if (!arg.ok) return out;
+            out.ok = true;
+            if (arg.is_null) {
+                out.is_null = true;
+                return out;
+            }
+            if (fname == "length") {
+                if (!arg.is_string) return EvalValue{};
+                out.number = static_cast<double>(arg.text.size());
+                return out;
+            }
+            if (!arg.is_string) return EvalValue{};
+            out.is_string = true;
+            out.text = arg.text;
+            for (char& c : out.text) {
+                c = static_cast<char>(fname == "upper" ? std::toupper(static_cast<unsigned char>(c)) : std::tolower(static_cast<unsigned char>(c)));
+            }
+            return out;
+        }
         auto col = batch.column(func->function_name());
         if (!col) {
             std::string upper = func->function_name();
@@ -76,6 +99,31 @@ EvalValue eval_value(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
             out.text = v.get<std::string>();
         } else out.number = v.as_double();
         return out;
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        if (bin->op() == sql::BinaryOp::Add || bin->op() == sql::BinaryOp::Subtract ||
+            bin->op() == sql::BinaryOp::Multiply || bin->op() == sql::BinaryOp::Divide) {
+            EvalValue left = eval_value(bin->left(), batch, row, stream);
+            EvalValue right = eval_value(bin->right(), batch, row, stream);
+            if (!left.ok || !right.ok) return out;
+            out.ok = true;
+            if (left.is_null || right.is_null) {
+                out.is_null = true;
+                return out;
+            }
+            if (left.is_string || right.is_string) return EvalValue{};
+            switch (bin->op()) {
+                case sql::BinaryOp::Add: out.number = left.number + right.number; break;
+                case sql::BinaryOp::Subtract: out.number = left.number - right.number; break;
+                case sql::BinaryOp::Multiply: out.number = left.number * right.number; break;
+                case sql::BinaryOp::Divide:
+                    if (right.number == 0.0) out.is_null = true;
+                    else out.number = left.number / right.number;
+                    break;
+                default: break;
+            }
+            return out;
+        }
     }
     if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
         auto col = batch.column(col_ref->column_name());
