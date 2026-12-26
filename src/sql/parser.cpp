@@ -252,6 +252,9 @@ std::shared_ptr<SelectStatement> Parser::parse_statement() {
     auto stmt = std::make_shared<SelectStatement>();
 
     consume(TokenType::Select, "Expected 'SELECT' at start of statement");
+    if (match(TokenType::Distinct)) {
+        stmt->distinct = true;
+    }
 
     // Select items
     do {
