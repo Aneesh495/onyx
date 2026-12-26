@@ -44,6 +44,50 @@ static std::shared_ptr<sql::Expr> rewrite_grouped_expr(
 }
 
 
+static void collect_nested_aggregates(
+    const std::shared_ptr<sql::Expr>& expr,
+    std::vector<std::shared_ptr<sql::FunctionCallExpr>>& aggs) {
+    if (!expr) return;
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        if (is_aggregate_name(func->function_name())) {
+            aggs.push_back(func);
+            return;
+        }
+        for (const auto& arg : func->arguments()) collect_nested_aggregates(arg, aggs);
+        return;
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        collect_nested_aggregates(bin->left(), aggs);
+        collect_nested_aggregates(bin->right(), aggs);
+    }
+}
+
+static std::shared_ptr<sql::Expr> replace_nested_aggregates(const std::shared_ptr<sql::Expr>& expr) {
+    if (!expr) return expr;
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        if (is_aggregate_name(func->function_name())) {
+            return std::make_shared<sql::ColumnRefExpr>(func->function_name());
+        }
+        std::vector<std::shared_ptr<sql::Expr>> args;
+        for (const auto& arg : func->arguments()) args.push_back(replace_nested_aggregates(arg));
+        return std::make_shared<sql::FunctionCallExpr>(func->function_name(), std::move(args), func->distinct());
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        return std::make_shared<sql::BinaryExpr>(
+            replace_nested_aggregates(bin->left()),
+            bin->op(),
+            replace_nested_aggregates(bin->right()));
+    }
+    return expr;
+}
+
+static bool expr_contains_aggregate(const std::shared_ptr<sql::Expr>& expr) {
+    std::vector<std::shared_ptr<sql::FunctionCallExpr>> found;
+    collect_nested_aggregates(expr, found);
+    return !found.empty();
+}
+
+
 
 static void collect_having_aggregates(
     const std::shared_ptr<sql::Expr>& expr,
@@ -217,7 +261,12 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
                 has_aggregates = true;
                 aggs.push_back(func);
+                continue;
             }
+        }
+        if (expr_contains_aggregate(item.expr)) {
+            has_aggregates = true;
+            collect_nested_aggregates(item.expr, aggs);
         }
     }
 
