@@ -233,6 +233,7 @@ std::shared_ptr<Expr> Parser::parse_case() {
 
 std::shared_ptr<FunctionCallExpr> Parser::parse_function_call(std::string func_name) {
     consume(TokenType::LeftParen, "Expected '(' after function name");
+    bool distinct = match(TokenType::Distinct);
     std::vector<std::shared_ptr<Expr>> args;
     if (!check(TokenType::RightParen)) {
         do {
@@ -240,7 +241,7 @@ std::shared_ptr<FunctionCallExpr> Parser::parse_function_call(std::string func_n
         } while (match(TokenType::Comma));
     }
     consume(TokenType::RightParen, "Expected ')' after function arguments");
-    return std::make_shared<FunctionCallExpr>(std::move(func_name), std::move(args));
+    return std::make_shared<FunctionCallExpr>(std::move(func_name), std::move(args), distinct);
 }
 
 std::shared_ptr<WindowExpr> Parser::parse_window_clause(std::shared_ptr<FunctionCallExpr> func_call) {
