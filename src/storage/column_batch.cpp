@@ -44,8 +44,30 @@ ColumnBatch::ColumnBatch(std::shared_ptr<Schema> schema, size_t num_rows)
 
 std::shared_ptr<Column> ColumnBatch::column(std::string_view name) const {
     int idx = schema_->find_field_idx(name);
-    if (idx < 0) return nullptr;
-    return columns_[idx];
+    if (idx >= 0) return columns_[idx];
+
+    std::string requested(name);
+    auto dot = requested.rfind('.');
+    std::string suffix = dot == std::string::npos ? requested : requested.substr(dot + 1);
+    int found = -1;
+    int matches = 0;
+    for (size_t i = 0; i < schema_->num_fields(); ++i) {
+        const std::string& field = schema_->field(i).name;
+        if (field == suffix) {
+            found = static_cast<int>(i);
+            matches++;
+            continue;
+        }
+        auto field_dot = field.rfind('.');
+        if (field_dot != std::string::npos && field.substr(field_dot + 1) == suffix) {
+            if (dot == std::string::npos || field == requested) {
+                found = static_cast<int>(i);
+                matches++;
+            }
+        }
+    }
+    if (matches == 1 && found >= 0) return columns_[found];
+    return nullptr;
 }
 
 void ColumnBatch::set_column(size_t idx, std::shared_ptr<Column> col) {

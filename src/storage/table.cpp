@@ -1,5 +1,7 @@
 #include "onyx/storage/table.hpp"
 #include <sstream>
+#include <cstdlib>
+#include <cerrno>
 #include <iomanip>
 
 namespace onyx::storage {
@@ -35,46 +37,88 @@ std::vector<std::shared_ptr<ColumnBatch>> Table::batches() const {
     return batches_;
 }
 
+static std::string trim_copy(std::string value) {
+    size_t first = value.find_first_not_of(" \t\r\n");
+    size_t last = value.find_last_not_of(" \t\r\n");
+    if (first == std::string::npos || last == std::string::npos) return "";
+    return value.substr(first, last - first + 1);
+}
+
+static bool parse_full_double(const std::string& token, double& out) {
+    if (token.empty()) return false;
+    char* end = nullptr;
+    errno = 0;
+    out = std::strtod(token.c_str(), &end);
+    if (end == token.c_str()) return false;
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+    return *end == '\0';
+}
+
 std::shared_ptr<Table> Table::from_csv(std::string name, std::string_view csv_content, char delimiter) {
     std::istringstream stream{std::string(csv_content)};
     std::string line;
 
-    // Header line
     if (!std::getline(stream, line)) {
         return nullptr;
     }
 
-    std::vector<Field> fields;
+    std::vector<std::string> names;
     std::istringstream header_stream(line);
     std::string col_name;
     while (std::getline(header_stream, col_name, delimiter)) {
-        // Trim whitespace
-        size_t first = col_name.find_first_not_of(" \t\r\n");
-        size_t last = col_name.find_last_not_of(" \t\r\n");
-        if (first != std::string::npos && last != std::string::npos) {
-            col_name = col_name.substr(first, last - first + 1);
+        names.push_back(trim_copy(col_name));
+    }
+
+    std::vector<std::vector<std::string>> rows;
+    while (std::getline(stream, line)) {
+        if (line.empty()) continue;
+        std::vector<std::string> row(names.size());
+        std::istringstream row_stream(line);
+        std::string token;
+        size_t col_idx = 0;
+        while (col_idx < names.size() && std::getline(row_stream, token, delimiter)) {
+            row[col_idx] = trim_copy(token);
+            col_idx++;
         }
-        fields.push_back(Field{.name = col_name, .type = DataType(TypeId::FLOAT64), .nullable = true});
+        rows.push_back(std::move(row));
+    }
+
+    std::vector<Field> fields;
+    std::vector<bool> is_string(names.size(), false);
+    for (size_t c = 0; c < names.size(); ++c) {
+        for (const auto& row : rows) {
+            if (row[c].empty()) continue;
+            double parsed = 0.0;
+            if (!parse_full_double(row[c], parsed)) {
+                is_string[c] = true;
+                break;
+            }
+        }
+        fields.push_back(Field{
+            .name = names[c],
+            .type = DataType(is_string[c] ? TypeId::STRING : TypeId::FLOAT64),
+            .nullable = true
+        });
     }
 
     auto schema = std::make_shared<Schema>(std::move(fields));
     auto table = std::make_shared<Table>(std::move(name), schema);
     auto current_batch = std::make_shared<ColumnBatch>(schema);
 
-    while (std::getline(stream, line)) {
-        if (line.empty()) continue;
-        std::istringstream row_stream(line);
-        std::string token;
-        size_t col_idx = 0;
-
-        while (std::getline(row_stream, token, delimiter) && col_idx < schema->num_fields()) {
-            try {
-                double val = std::stod(token);
-                current_batch->column(col_idx)->append_scalar(ScalarValue::make_float64(val));
-            } catch (...) {
-                current_batch->column(col_idx)->append_null();
+    for (const auto& row : rows) {
+        for (size_t c = 0; c < names.size(); ++c) {
+            auto column = current_batch->column(c);
+            if (row[c].empty()) {
+                column->append_null();
+                continue;
             }
-            col_idx++;
+            if (is_string[c]) {
+                column->append_scalar(ScalarValue::make_string(row[c]));
+            } else {
+                double parsed = 0.0;
+                parse_full_double(row[c], parsed);
+                column->append_scalar(ScalarValue::make_float64(parsed));
+            }
         }
     }
 
