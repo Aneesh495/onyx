@@ -591,6 +591,7 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             double tangent = std::tan(arg.as_double());
             if (tangent == 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(1.0 / tangent);
+        }
         if (fname == "asin") {
             double value = arg.as_double();
             if (value < -1.0 || value > 1.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
