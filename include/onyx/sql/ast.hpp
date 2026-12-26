@@ -91,17 +91,19 @@ private:
 
 class FunctionCallExpr : public Expr {
 public:
-    FunctionCallExpr(std::string function_name, std::vector<std::shared_ptr<Expr>> arguments)
-        : function_name_(std::move(function_name)), arguments_(std::move(arguments)) {}
+    FunctionCallExpr(std::string function_name, std::vector<std::shared_ptr<Expr>> arguments, bool distinct = false)
+        : function_name_(std::move(function_name)), arguments_(std::move(arguments)), distinct_(distinct) {}
 
     [[nodiscard]] const std::string& function_name() const noexcept { return function_name_; }
     [[nodiscard]] const std::vector<std::shared_ptr<Expr>>& arguments() const noexcept { return arguments_; }
+    [[nodiscard]] bool distinct() const noexcept { return distinct_; }
 
     [[nodiscard]] std::string to_string() const override;
 
 private:
     std::string function_name_;
     std::vector<std::shared_ptr<Expr>> arguments_;
+    bool distinct_{false};
 };
 
 class WindowExpr : public Expr {

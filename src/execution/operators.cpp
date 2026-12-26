@@ -7,6 +7,7 @@
 #include <chrono>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace onyx::execution {
@@ -1056,6 +1057,7 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             bool have_extreme = false;
             std::string extreme_text;
             bool have_extreme_text = false;
+            std::unordered_set<std::string> distinct_values;
         };
         struct GroupState {
             std::vector<ScalarValue> keys;
@@ -1116,7 +1118,15 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                         }
                     }
                     if (fname == "count") {
-                        if (count_star || have_value) agg.count += 1;
+                        if (agg_func->distinct()) {
+                            if (have_value) {
+                                agg.distinct_values.insert(value.type().id == TypeId::STRING
+                                    ? "s:" + value.get<std::string>()
+                                    : "n:" + std::to_string(value.as_double()));
+                            }
+                        } else if (count_star || have_value) {
+                            agg.count += 1;
+                        }
                         continue;
                     }
                     if (!have_value) continue;
@@ -1159,7 +1169,10 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 const auto& agg = state.aggs[agg_idx];
                 if (fname == "count") {
-                    col->append_scalar(ScalarValue::make_float64(static_cast<double>(agg.count)));
+                    double count_value = agg_func->distinct()
+                        ? static_cast<double>(agg.distinct_values.size())
+                        : static_cast<double>(agg.count);
+                    col->append_scalar(ScalarValue::make_float64(count_value));
                 } else if (fname == "avg") {
                     double avg = agg.count > 0 ? (agg.sum / static_cast<double>(agg.count)) : 0.0;
                     col->append_scalar(ScalarValue::make_float64(avg));
@@ -1257,7 +1270,28 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             if (!result_batch->column(agg_idx)) continue;
             std::string fname = agg_func->function_name();
             for (char& c : fname) c = std::tolower(c);
-            if (fname == "count") {
+            if (fname == "count" && agg_func->distinct()) {
+                std::unordered_set<std::string> distinct_values;
+                for (const auto& batch : input_batches) {
+                    std::shared_ptr<storage::Column> dcol = nullptr;
+                    if (!agg_func->arguments().empty()) {
+                        if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
+                            dcol = batch->column(col_ref->column_name());
+                        }
+                    }
+                    if (!dcol) continue;
+                    if (dcol->is_on_device()) dcol->to_host(ctx.stream());
+                    for (size_t i = 0; i < batch->num_rows(); ++i) {
+                        ScalarValue value = dcol->get_scalar(i);
+                        if (value.is_null()) continue;
+                        distinct_values.insert(value.type().id == TypeId::STRING
+                            ? "s:" + value.get<std::string>()
+                            : "n:" + std::to_string(value.as_double()));
+                    }
+                }
+                result_batch->column(agg_idx)->append_scalar(
+                    ScalarValue::make_float64(static_cast<double>(distinct_values.size())));
+            } else if (fname == "count") {
                 result_batch->column(agg_idx)->append_scalar(ScalarValue::make_float64(static_cast<double>(count)));
             } else if (fname == "avg") {
                 double avg = count > 0 ? (sum / static_cast<double>(count)) : 0.0;
@@ -1282,7 +1316,29 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
     if (!plan_->agg_exprs().empty() && result_batch->column(0)) {
         std::string fname = plan_->agg_exprs()[0]->function_name();
         for (char& c : fname) c = std::tolower(c);
-        if (fname == "count") {
+        if (fname == "count" && plan_->agg_exprs()[0]->distinct()) {
+            std::unordered_set<std::string> distinct_values;
+            auto agg_func = plan_->agg_exprs()[0];
+            for (const auto& batch : input_batches) {
+                std::shared_ptr<storage::Column> col = nullptr;
+                if (!agg_func->arguments().empty()) {
+                    if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
+                        col = batch->column(col_ref->column_name());
+                    }
+                }
+                if (!col) continue;
+                if (col->is_on_device()) col->to_host(ctx.stream());
+                for (size_t i = 0; i < batch->num_rows(); ++i) {
+                    ScalarValue value = col->get_scalar(i);
+                    if (value.is_null()) continue;
+                    distinct_values.insert(value.type().id == TypeId::STRING
+                        ? "s:" + value.get<std::string>()
+                        : "n:" + std::to_string(value.as_double()));
+                }
+            }
+            result_batch->column(0)->append_scalar(
+                ScalarValue::make_float64(static_cast<double>(distinct_values.size())));
+        } else if (fname == "count") {
             result_batch->column(0)->append_scalar(ScalarValue::make_float64(static_cast<double>(accumulated_count)));
         } else if (fname == "avg") {
             double avg = accumulated_count > 0 ? (accumulated_sum / static_cast<double>(accumulated_count)) : 0.0;
