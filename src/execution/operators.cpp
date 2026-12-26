@@ -521,6 +521,10 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "exp") {
             return ScalarValue::make_float64(std::exp(arg.as_double()));
         }
+        if (fname == "char_length" || fname == "character_length") {
+            if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
+        }
         if (fname == "instr") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::FLOAT64));
