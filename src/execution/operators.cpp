@@ -452,6 +452,11 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             }
             return ScalarValue::make_string(std::move(text));
         }
+        if (fname == "sign") {
+            double value = arg.as_double();
+            double signed_value = value > 0.0 ? 1.0 : (value < 0.0 ? -1.0 : 0.0);
+            return ScalarValue::make_float64(signed_value);
+        }
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
