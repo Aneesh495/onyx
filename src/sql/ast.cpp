@@ -30,6 +30,7 @@ std::string BinaryExpr::to_string() const {
         case BinaryOp::And: op_str = "AND"; break;
         case BinaryOp::Or: op_str = "OR"; break;
         case BinaryOp::Like: op_str = "LIKE"; break;
+        case BinaryOp::NotLike: op_str = "NOT LIKE"; break;
     }
     return "(" + left_->to_string() + " " + op_str + " " + right_->to_string() + ")";
 }

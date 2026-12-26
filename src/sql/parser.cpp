@@ -98,6 +98,10 @@ static std::shared_ptr<Expr> negate_predicate(const std::shared_ptr<Expr>& expr)
             return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::LessThanOrEqual, bin->right());
         case BinaryOp::GreaterThanOrEqual:
             return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::LessThan, bin->right());
+        case BinaryOp::Like:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::NotLike, bin->right());
+        case BinaryOp::NotLike:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::Like, bin->right());
         case BinaryOp::And:
             return std::make_shared<BinaryExpr>(negate_predicate(bin->left()), BinaryOp::Or, negate_predicate(bin->right()));
         case BinaryOp::Or:
@@ -221,10 +225,17 @@ std::shared_ptr<Expr> Parser::parse_expression(int min_precedence) {
         TokenType predicate = peek().type;
         if (predicate == TokenType::Not && cursor_ + 1 < tokens_.size()) {
             TokenType next = tokens_[cursor_ + 1].type;
-            if (next == TokenType::Between || next == TokenType::In) {
+            if (next == TokenType::Between || next == TokenType::In || next == TokenType::Like) {
                 negated = true;
                 predicate = next;
             }
+        }
+        if (negated && predicate == TokenType::Like && 3 > min_precedence) {
+            advance(); // consume NOT
+            advance(); // consume LIKE
+            auto right = parse_expression(3);
+            left = std::make_shared<BinaryExpr>(left, BinaryOp::NotLike, right);
+            continue;
         }
         if ((predicate == TokenType::Between || predicate == TokenType::In) && 3 > min_precedence) {
             if (negated) advance();
