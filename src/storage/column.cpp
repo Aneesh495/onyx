@@ -164,6 +164,10 @@ void Column::append_null() {
     }
     bit_utils::clear_bit(null_bitmap_, size_);
     null_count_++;
+    if (type_.id == TypeId::STRING) {
+        string_offsets_.push_back(0);
+        string_lengths_.push_back(0);
+    }
     size_++;
 }
 

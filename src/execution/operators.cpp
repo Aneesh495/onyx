@@ -273,7 +273,11 @@ std::shared_ptr<storage::ColumnBatch> ProjectExecutor::next(ExecutionContext& ct
             if (col_ref->column_name() == "*") {
                 return input_batch;
             }
-            auto in_col = input_batch->column(col_ref->column_name());
+            std::shared_ptr<storage::Column> in_col;
+            if (!col_ref->table_name().empty()) {
+                in_col = input_batch->column(col_ref->table_name() + "." + col_ref->column_name());
+            }
+            if (!in_col) in_col = input_batch->column(col_ref->column_name());
             if (in_col) {
                 result_batch->set_column(i, in_col);
             }
@@ -298,45 +302,161 @@ void HashJoinExecutor::open(ExecutionContext& ctx) {
     build_completed_ = false;
 }
 
-std::shared_ptr<storage::ColumnBatch> HashJoinExecutor::next(ExecutionContext& ctx) {
-    if (!build_completed_) {
-        // Ingest build table
-        while (auto batch = build_child_->next(ctx)) {
-            if (!build_table_data_) {
-                build_table_data_ = batch;
+namespace {
+
+std::string scan_table_name(const std::shared_ptr<planner::PhysicalOperator>& op) {
+    if (!op) return "";
+    if (op->op_type() == planner::PhysicalOpType::Scan) {
+        auto scan = std::dynamic_pointer_cast<planner::PhysicalScan>(op);
+        if (scan) return scan->table_name();
+    }
+    if (!op->children().empty()) return scan_table_name(op->children()[0]);
+    return "";
+}
+
+std::shared_ptr<storage::ColumnBatch> concat_batches(
+    const std::vector<std::shared_ptr<storage::ColumnBatch>>& batches) {
+    if (batches.empty()) return nullptr;
+    if (batches.size() == 1) return batches[0];
+    size_t rows = 0;
+    for (const auto& batch : batches) rows += batch ? batch->num_rows() : 0;
+    auto schema = batches[0]->schema();
+    auto out = std::make_shared<storage::ColumnBatch>(schema, rows);
+    for (size_t c = 0; c < schema->num_fields(); ++c) {
+        auto dest = out->column(c);
+        for (const auto& batch : batches) {
+            if (!batch) continue;
+            auto src = batch->column(c);
+            if (!src) continue;
+            for (size_t r = 0; r < batch->num_rows(); ++r) {
+                dest->append_scalar(src->get_scalar(r));
             }
         }
-        build_completed_ = true;
     }
+    out->set_num_rows(rows);
+    return out;
+}
+
+bool join_keys_equal(const ScalarValue& left, const ScalarValue& right) {
+    if (left.is_null() || right.is_null()) return false;
+    if (left.type().id == TypeId::STRING || right.type().id == TypeId::STRING) {
+        if (left.type().id != TypeId::STRING || right.type().id != TypeId::STRING) return false;
+        return left.get<std::string>() == right.get<std::string>();
+    }
+    return left.as_double() == right.as_double();
+}
+
+std::shared_ptr<storage::Column> resolve_join_column(
+    const storage::ColumnBatch& batch,
+    const sql::ColumnRefExpr& ref) {
+    if (!ref.table_name().empty()) {
+        auto qualified = batch.column(ref.table_name() + "." + ref.column_name());
+        if (qualified) return qualified;
+    }
+    return batch.column(ref.column_name());
+}
+
+} // namespace
+
+std::shared_ptr<storage::ColumnBatch> HashJoinExecutor::next(ExecutionContext& ctx) {
+    if (!build_completed_) {
+        std::vector<std::shared_ptr<storage::ColumnBatch>> build_batches;
+        while (auto batch = build_child_->next(ctx)) {
+            if (batch->num_rows() > 0) build_batches.push_back(batch);
+        }
+        build_table_data_ = concat_batches(build_batches);
+        build_completed_ = true;
+
+        std::vector<std::shared_ptr<storage::ColumnBatch>> probe_batches;
+        while (auto batch = probe_child_->next(ctx)) {
+            if (batch->num_rows() > 0) probe_batches.push_back(batch);
+        }
+        probe_table_data_ = concat_batches(probe_batches);
+        emitted_join_ = false;
+    }
+
+    if (emitted_join_) return nullptr;
+    emitted_join_ = true;
 
     if (!build_table_data_ || build_table_data_->num_rows() == 0) return nullptr;
-
-    auto probe_batch = probe_child_->next(ctx);
-    if (!probe_batch || probe_batch->num_rows() == 0) return nullptr;
-
-    // Join keys
-    size_t num_build = build_table_data_->num_rows();
-    size_t num_probe = probe_batch->num_rows();
-
-    std::vector<uint32_t> out_build_ids(num_probe);
-    std::vector<uint32_t> out_probe_ids(num_probe);
-    uint32_t match_count = 0;
-
-    auto build_col = build_table_data_->column(0);
-    auto probe_col = probe_batch->column(0);
-
-    if (build_col && probe_col && build_col->type().id == TypeId::INT32) {
-        kernels::launch_hash_join<int32_t>(
-            build_col->data<int32_t>(), num_build,
-            probe_col->data<int32_t>(), num_probe,
-            out_build_ids.data(), out_probe_ids.data(), &match_count, ctx.stream());
+    if (!probe_table_data_ || probe_table_data_->num_rows() == 0) {
+        if (!plan_->is_left_join()) return nullptr;
     }
 
-    if (match_count == 0) return nullptr;
+    auto condition = std::dynamic_pointer_cast<sql::BinaryExpr>(plan_->on_condition());
+    if (!condition || condition->op() != sql::BinaryOp::Equal) return nullptr;
+    auto left_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(condition->left());
+    auto right_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(condition->right());
+    if (!left_ref || !right_ref) return nullptr;
 
-    // Construct joined batch
-    auto res = std::make_shared<storage::ColumnBatch>(plan_->schema(), match_count);
-    return res;
+    auto left_key = resolve_join_column(*build_table_data_, *left_ref);
+    auto right_key = probe_table_data_ ? resolve_join_column(*probe_table_data_, *right_ref) : nullptr;
+    if (!left_key || (probe_table_data_ && !right_key)) {
+        left_key = resolve_join_column(*build_table_data_, *right_ref);
+        right_key = probe_table_data_ ? resolve_join_column(*probe_table_data_, *left_ref) : nullptr;
+    }
+    if (!left_key) return nullptr;
+
+    std::string left_table = scan_table_name(plan_->children().empty() ? nullptr : plan_->children()[0]);
+    std::string right_table = scan_table_name(plan_->children().size() > 1 ? plan_->children()[1] : nullptr);
+
+    std::vector<storage::Field> fields;
+    for (size_t c = 0; c < build_table_data_->num_columns(); ++c) {
+        auto src = build_table_data_->column(c);
+        std::string name = build_table_data_->schema()->field(c).name;
+        if (!left_table.empty() && name.find('.') == std::string::npos) name = left_table + "." + name;
+        fields.push_back(storage::Field{name, src ? src->type() : DataType(TypeId::FLOAT64), true});
+    }
+    size_t right_cols = probe_table_data_ ? probe_table_data_->num_columns() : (plan_->children().size() > 1 && plan_->children()[1]->schema() ? plan_->children()[1]->schema()->num_fields() : 0);
+    for (size_t c = 0; c < right_cols; ++c) {
+        std::string name;
+        DataType type(TypeId::FLOAT64);
+        if (probe_table_data_) {
+            auto src = probe_table_data_->column(c);
+            name = probe_table_data_->schema()->field(c).name;
+            if (src) type = src->type();
+        } else if (plan_->children().size() > 1 && plan_->children()[1]->schema()) {
+            name = plan_->children()[1]->schema()->field(c).name;
+            type = plan_->children()[1]->schema()->field(c).type;
+        }
+        if (!right_table.empty() && name.find('.') == std::string::npos) name = right_table + "." + name;
+        fields.push_back(storage::Field{name, type, true});
+    }
+    auto out_schema = std::make_shared<storage::Schema>(std::move(fields));
+    auto out = std::make_shared<storage::ColumnBatch>(out_schema, 0);
+
+    size_t left_width = build_table_data_->num_columns();
+    size_t matches = 0;
+    size_t probe_rows = probe_table_data_ ? probe_table_data_->num_rows() : 0;
+    for (size_t i = 0; i < build_table_data_->num_rows(); ++i) {
+        bool matched = false;
+        ScalarValue left_value = left_key->get_scalar(i);
+        for (size_t j = 0; j < probe_rows; ++j) {
+            if (!right_key) break;
+            if (!join_keys_equal(left_value, right_key->get_scalar(j))) continue;
+            matched = true;
+            for (size_t c = 0; c < left_width; ++c) {
+                out->column(c)->append_scalar(build_table_data_->column(c)->get_scalar(i));
+            }
+            for (size_t c = 0; c < right_cols; ++c) {
+                out->column(left_width + c)->append_scalar(probe_table_data_->column(c)->get_scalar(j));
+            }
+            matches++;
+        }
+        if (!matched && plan_->is_left_join()) {
+            for (size_t c = 0; c < left_width; ++c) {
+                out->column(c)->append_scalar(build_table_data_->column(c)->get_scalar(i));
+            }
+            for (size_t c = 0; c < right_cols; ++c) {
+                out->column(left_width + c)->append_null();
+            }
+            matches++;
+        }
+    }
+
+    if (matches == 0) return nullptr;
+    out->set_num_rows(matches);
+    return out;
 }
 
 void HashJoinExecutor::close(ExecutionContext& ctx) {
