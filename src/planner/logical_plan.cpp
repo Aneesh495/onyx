@@ -1,8 +1,48 @@
 #include "onyx/planner/logical_plan.hpp"
 #include "onyx/common/error.hpp"
 #include <sstream>
+#include <cctype>
 
 namespace onyx::planner {
+
+static bool is_aggregate_name(std::string fname) {
+    for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max";
+}
+
+static std::shared_ptr<sql::Expr> rewrite_grouped_expr(
+    const std::shared_ptr<sql::Expr>& expr,
+    const std::shared_ptr<storage::Schema>& schema) {
+    if (!expr) return expr;
+    if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
+        if (col->column_name() == "*") return expr;
+        if (!schema || schema->find_field_idx(col->column_name()) < 0) {
+            throw PlannerException("column " + col->column_name() + " must appear in GROUP BY or an aggregate");
+        }
+        return expr;
+    }
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        if (is_aggregate_name(func->function_name())) {
+            if (!schema || schema->find_field_idx(func->function_name()) < 0) {
+                throw PlannerException("aggregate " + func->function_name() + " is not available");
+            }
+            return std::make_shared<sql::ColumnRefExpr>(func->function_name());
+        }
+        std::vector<std::shared_ptr<sql::Expr>> args;
+        for (const auto& arg : func->arguments()) {
+            args.push_back(rewrite_grouped_expr(arg, schema));
+        }
+        return std::make_shared<sql::FunctionCallExpr>(func->function_name(), std::move(args), func->distinct());
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        return std::make_shared<sql::BinaryExpr>(
+            rewrite_grouped_expr(bin->left(), schema),
+            bin->op(),
+            rewrite_grouped_expr(bin->right(), schema));
+    }
+    return expr;
+}
+
 
 static std::string make_indent(int indent) {
     return std::string(indent * 2, ' ');
@@ -371,6 +411,52 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         }
         plan = std::make_shared<LogicalProject>(
             plan, stmt.select_list, std::make_shared<storage::Schema>(std::move(proj_fields)));
+    }
+
+
+    if (has_aggregates && plan && plan->schema()) {
+        std::vector<sql::SelectItem> grouped_items;
+        std::vector<storage::Field> grouped_fields;
+        for (const auto& item : stmt.select_list) {
+            auto star = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr);
+            if (star && star->column_name() == "*" && item.alias.empty()) {
+                for (const auto& field : plan->schema()->fields()) {
+                    grouped_items.push_back(sql::SelectItem{std::make_shared<sql::ColumnRefExpr>(field.name), ""});
+                    grouped_fields.push_back(field);
+                }
+                continue;
+            }
+            auto rewritten = rewrite_grouped_expr(item.expr, plan->schema());
+            std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
+            if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr)) {
+                if (item.alias.empty()) col_name = col->column_name();
+            } else if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
+                if (item.alias.empty() && is_aggregate_name(func->function_name())) col_name = func->function_name();
+            }
+            TypeId projected = TypeId::FLOAT64;
+            if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(rewritten)) {
+                int idx = plan->schema()->find_field_idx(col->column_name());
+                if (idx >= 0) projected = plan->schema()->field(static_cast<size_t>(idx)).type.id;
+            }
+            grouped_items.push_back(sql::SelectItem{rewritten, item.alias});
+            grouped_fields.push_back(storage::Field{col_name, DataType(projected)});
+        }
+        bool same_output = grouped_items.size() == plan->schema()->num_fields();
+        if (same_output) {
+            for (size_t i = 0; i < grouped_items.size(); ++i) {
+                auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(grouped_items[i].expr);
+                if (!col || !grouped_items[i].alias.empty() ||
+                    col->column_name() != plan->schema()->field(i).name ||
+                    grouped_fields[i].name != plan->schema()->field(i).name) {
+                    same_output = false;
+                    break;
+                }
+            }
+        }
+        if (!same_output) {
+            plan = std::make_shared<LogicalProject>(
+                plan, std::move(grouped_items), std::make_shared<storage::Schema>(std::move(grouped_fields)));
+        }
     }
 
     // LIMIT
