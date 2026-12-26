@@ -223,6 +223,9 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 }
                 std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
                 TypeId projected = TypeId::FLOAT64;
+                if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(item.expr)) {
+                    if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
+                }
                 if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
                     std::string fname = func->function_name();
                     for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -279,6 +282,9 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             }
             std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
             TypeId projected = TypeId::FLOAT64;
+            if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(item.expr)) {
+                if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
+            }
             if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
                 std::string fname = func->function_name();
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
