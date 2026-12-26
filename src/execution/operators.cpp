@@ -387,6 +387,13 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         std::string fname = func->function_name();
         for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (func->arguments().empty()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+        if (fname == "coalesce") {
+            for (const auto& argument : func->arguments()) {
+                ScalarValue value = eval_select_expr(argument, batch, row, stream);
+                if (!value.is_null()) return value;
+            }
+            return ScalarValue::null(DataType(TypeId::STRING));
+        }
         ScalarValue arg = eval_select_expr(func->arguments()[0], batch, row, stream);
         if (arg.is_null()) return arg;
         if (fname == "upper" || fname == "lower") {
