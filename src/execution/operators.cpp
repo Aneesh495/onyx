@@ -949,36 +949,33 @@ std::shared_ptr<storage::ColumnBatch> SortExecutor::next(ExecutionContext& ctx) 
     if (!full_batch || full_batch->num_rows() == 0) return nullptr;
 
     if (!plan_->order_by().empty()) {
-        auto item = plan_->order_by()[0];
-        if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr)) {
-            auto sort_col = full_batch->column(col_ref->column_name());
-            if (sort_col) {
-                if (sort_col->is_on_device()) sort_col->to_host(ctx.stream());
-                std::vector<uint32_t> row_indices(full_batch->num_rows());
-                for (size_t i = 0; i < row_indices.size(); ++i) row_indices[i] = static_cast<uint32_t>(i);
+        std::vector<uint32_t> row_indices(full_batch->num_rows());
+        for (size_t i = 0; i < row_indices.size(); ++i) row_indices[i] = static_cast<uint32_t>(i);
 
-                const bool ascending = item.ascending;
-                std::stable_sort(row_indices.begin(), row_indices.end(), [&](uint32_t a, uint32_t b) {
-                    ScalarValue va = sort_col->get_scalar(a);
-                    ScalarValue vb = sort_col->get_scalar(b);
-                    if (va.is_null() || vb.is_null()) {
-                        if (va.is_null() && vb.is_null()) return false;
-                        return vb.is_null();
-                    }
-                    if (va.type().id == TypeId::STRING || vb.type().id == TypeId::STRING) {
-                        if (va.type().id != TypeId::STRING || vb.type().id != TypeId::STRING) return false;
-                        const std::string& sa = va.get<std::string>();
-                        const std::string& sb = vb.get<std::string>();
-                        return ascending ? sa < sb : sa > sb;
-                    }
-                    double da = va.as_double();
-                    double db = vb.as_double();
-                    return ascending ? da < db : da > db;
-                });
-
-                full_batch = full_batch->filter(row_indices.data(), row_indices.size(), ctx.stream());
+        std::stable_sort(row_indices.begin(), row_indices.end(), [&](uint32_t a, uint32_t b) {
+            for (const auto& item : plan_->order_by()) {
+                ScalarValue va = eval_select_expr(item.expr, *full_batch, a, ctx.stream());
+                ScalarValue vb = eval_select_expr(item.expr, *full_batch, b, ctx.stream());
+                if (va.is_null() || vb.is_null()) {
+                    if (va.is_null() && vb.is_null()) continue;
+                    return vb.is_null();
+                }
+                if (va.type().id == TypeId::STRING || vb.type().id == TypeId::STRING) {
+                    if (va.type().id != TypeId::STRING || vb.type().id != TypeId::STRING) continue;
+                    const std::string& sa = va.get<std::string>();
+                    const std::string& sb = vb.get<std::string>();
+                    if (sa == sb) continue;
+                    return item.ascending ? sa < sb : sa > sb;
+                }
+                double da = va.as_double();
+                double db = vb.as_double();
+                if (da == db) continue;
+                return item.ascending ? da < db : da > db;
             }
-        }
+            return false;
+        });
+
+        full_batch = full_batch->filter(row_indices.data(), row_indices.size(), ctx.stream());
     }
 
     emitted_ = true;
