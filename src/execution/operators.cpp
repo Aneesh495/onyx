@@ -741,6 +741,14 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
     if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
         ScalarValue left = eval_select_expr(bin->left(), batch, row, stream);
         ScalarValue right = eval_select_expr(bin->right(), batch, row, stream);
+        if (bin->op() == sql::BinaryOp::Concat) {
+            if (left.is_null() || right.is_null()) return ScalarValue::null(DataType(TypeId::STRING));
+            auto text_of = [](const ScalarValue& value) {
+                if (value.type().id == TypeId::STRING) return value.get<std::string>();
+                return std::to_string(value.as_double());
+            };
+            return ScalarValue::make_string(text_of(left) + text_of(right));
+        }
         if (left.is_null() || right.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
         double a = left.as_double();
         double b = right.as_double();

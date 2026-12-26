@@ -48,6 +48,7 @@ std::string_view token_type_name(TokenType type) {
         case TokenType::Star:               return "*";
         case TokenType::Slash:              return "/";
         case TokenType::Percent:            return "%";
+        case TokenType::Concat:             return "||";
         case TokenType::Equal:              return "=";
         case TokenType::NotEqual:           return "!=";
         case TokenType::LessThan:           return "<";

@@ -350,6 +350,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                     }
                 }
                 if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(item.expr)) {
+                    if (bin->op() == sql::BinaryOp::Concat) projected = TypeId::STRING;
                     switch (bin->op()) {
                         case sql::BinaryOp::Equal:
                         case sql::BinaryOp::NotEqual:

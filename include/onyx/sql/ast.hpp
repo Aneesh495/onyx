@@ -22,7 +22,8 @@ enum class BinaryOp : uint8_t {
     And,
     Or,
     Like,
-    NotLike
+    NotLike,
+    Concat
 };
 
 class Expr {
