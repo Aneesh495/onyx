@@ -73,6 +73,21 @@ private:
     std::shared_ptr<Expr> right_;
 };
 
+
+class IsNullExpr : public Expr {
+public:
+    IsNullExpr(std::shared_ptr<Expr> expr, bool negated)
+        : expr_(std::move(expr)), negated_(negated) {}
+
+    [[nodiscard]] std::shared_ptr<Expr> expr() const noexcept { return expr_; }
+    [[nodiscard]] bool negated() const noexcept { return negated_; }
+    [[nodiscard]] std::string to_string() const override;
+
+private:
+    std::shared_ptr<Expr> expr_;
+    bool negated_{false};
+};
+
 class FunctionCallExpr : public Expr {
 public:
     FunctionCallExpr(std::string function_name, std::vector<std::shared_ptr<Expr>> arguments)

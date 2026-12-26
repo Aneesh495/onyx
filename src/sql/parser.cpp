@@ -234,6 +234,14 @@ std::shared_ptr<Expr> Parser::parse_expression(int min_precedence) {
             continue;
         }
 
+        if (check(TokenType::Is) && 3 > min_precedence) {
+            advance();
+            bool negated = match(TokenType::Not);
+            consume(TokenType::Null, "Expected 'NULL' after IS");
+            left = std::make_shared<IsNullExpr>(left, negated);
+            continue;
+        }
+
         TokenType op_type = peek().type;
         int prec = get_precedence(op_type);
         if (prec <= min_precedence) {
