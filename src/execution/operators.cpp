@@ -570,6 +570,9 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (value <= 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(std::log(value));
         }
+        if (fname == "cbrt") {
+            return ScalarValue::make_float64(std::cbrt(arg.as_double()));
+        }
         if (fname == "sin") {
             return ScalarValue::make_float64(std::sin(arg.as_double()));
         }
