@@ -444,6 +444,27 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
         }
+        if (fname == "substr" || fname == "substring") {
+            if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
+                return ScalarValue::null(DataType(TypeId::STRING));
+            }
+            ScalarValue start_value = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (start_value.is_null()) return ScalarValue::null(DataType(TypeId::STRING));
+            const std::string& text = arg.get<std::string>();
+            long start = static_cast<long>(start_value.as_double());
+            if (start < 1) start = 1;
+            size_t offset = static_cast<size_t>(start - 1);
+            if (offset > text.size()) offset = text.size();
+            size_t count = text.size() - offset;
+            if (func->arguments().size() >= 3) {
+                ScalarValue length_value = eval_select_expr(func->arguments()[2], batch, row, stream);
+                if (length_value.is_null()) return ScalarValue::null(DataType(TypeId::STRING));
+                long length = static_cast<long>(length_value.as_double());
+                if (length < 0) return ScalarValue::make_string("");
+                count = std::min(count, static_cast<size_t>(length));
+            }
+            return ScalarValue::make_string(text.substr(offset, count));
+        }
         if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
             auto col = batch.column(func->function_name());
             if (!col) {
