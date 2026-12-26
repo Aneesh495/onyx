@@ -78,7 +78,9 @@ private:
     std::unique_ptr<PhysicalExecutor> build_child_;
     std::unique_ptr<PhysicalExecutor> probe_child_;
     std::shared_ptr<storage::ColumnBatch> build_table_data_;
+    std::shared_ptr<storage::ColumnBatch> probe_table_data_;
     bool build_completed_{false};
+    bool emitted_join_{false};
 };
 
 class AggregateExecutor : public PhysicalExecutor {
