@@ -118,6 +118,29 @@ static bool expr_contains_aggregate(const std::shared_ptr<sql::Expr>& expr) {
 }
 
 
+
+static void collect_having_aggregates(
+    const std::shared_ptr<sql::Expr>& expr,
+    std::vector<std::shared_ptr<sql::FunctionCallExpr>>& aggs) {
+    if (!expr) return;
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        if (is_aggregate_name(func->function_name())) {
+            bool present = false;
+            for (const auto& existing : aggs) {
+                if (existing->to_string() == func->to_string()) present = true;
+            }
+            if (!present) aggs.push_back(func);
+            return;
+        }
+        for (const auto& arg : func->arguments()) collect_having_aggregates(arg, aggs);
+        return;
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        collect_having_aggregates(bin->left(), aggs);
+        collect_having_aggregates(bin->right(), aggs);
+    }
+}
+
 static std::string make_indent(int indent) {
     return std::string(indent * 2, ' ');
 }
@@ -275,6 +298,11 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             has_aggregates = true;
             collect_nested_aggregates(item.expr, aggs);
         }
+    }
+
+    if (stmt.having_clause) {
+        collect_having_aggregates(stmt.having_clause, aggs);
+        if (!aggs.empty()) has_aggregates = true;
     }
 
     if (has_aggregates) {
