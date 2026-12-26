@@ -519,6 +519,8 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             return ScalarValue::make_float64(std::pow(arg.as_double(), exponent.as_double()));
         }
         if (fname == "left") {
+        }
+        if (fname == "repeat") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::STRING));
             }
@@ -530,6 +532,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             size_t n = static_cast<size_t>(count);
             if (n > text.size()) n = text.size();
             return ScalarValue::make_string(text.substr(0, n));
+            long count = static_cast<long>(count_value.as_double());
+            if (count <= 0) return ScalarValue::make_string("");
+            std::string text = arg.get<std::string>();
+            std::string out;
+            for (long i = 0; i < count; ++i) out += text;
+            return ScalarValue::make_string(std::move(out));
         }
         if (fname == "lpad" || fname == "rpad") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
