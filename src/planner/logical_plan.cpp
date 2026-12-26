@@ -149,8 +149,12 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     std::vector<std::shared_ptr<sql::FunctionCallExpr>> aggs;
     for (const auto& item : stmt.select_list) {
         if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
-            has_aggregates = true;
-            aggs.push_back(func);
+            std::string fname = func->function_name();
+            for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
+                has_aggregates = true;
+                aggs.push_back(func);
+            }
         }
     }
 
@@ -197,7 +201,13 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             std::vector<storage::Field> proj_fields;
             for (const auto& item : stmt.select_list) {
                 std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
-                proj_fields.push_back(storage::Field{col_name, DataType(TypeId::FLOAT64)});
+                TypeId projected = TypeId::FLOAT64;
+                if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
+                    std::string fname = func->function_name();
+                    for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
+                }
+                proj_fields.push_back(storage::Field{col_name, DataType(projected)});
             }
             plan = std::make_shared<LogicalProject>(
                 plan, stmt.select_list, std::make_shared<storage::Schema>(std::move(proj_fields)));
@@ -213,7 +223,13 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         std::vector<storage::Field> proj_fields;
         for (const auto& item : stmt.select_list) {
             std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
-            proj_fields.push_back(storage::Field{col_name, DataType(TypeId::FLOAT64)});
+            TypeId projected = TypeId::FLOAT64;
+            if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
+                std::string fname = func->function_name();
+                for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
+            }
+            proj_fields.push_back(storage::Field{col_name, DataType(projected)});
         }
         plan = std::make_shared<LogicalProject>(
             plan, stmt.select_list, std::make_shared<storage::Schema>(std::move(proj_fields)));

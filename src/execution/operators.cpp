@@ -2,6 +2,7 @@
 #include "onyx/kernels/kernel_launchers.hpp"
 #include "onyx/common/error.hpp"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <string>
 #include <unordered_map>
@@ -321,6 +322,55 @@ void FilterExecutor::close(ExecutionContext& ctx) {
     if (child_) child_->close(ctx);
 }
 
+
+ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const storage::ColumnBatch& batch, size_t row, cudaStream_t stream) {
+    if (!expr) return ScalarValue::null(DataType(TypeId::FLOAT64));
+    if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(expr)) return lit->value();
+    if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
+        auto col = batch.column(col_ref->column_name());
+        if (!col) return ScalarValue::null(DataType(TypeId::FLOAT64));
+        if (col->is_on_device()) col->to_host(stream);
+        return col->get_scalar(row);
+    }
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        std::string fname = func->function_name();
+        for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (func->arguments().empty()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+        ScalarValue arg = eval_select_expr(func->arguments()[0], batch, row, stream);
+        if (arg.is_null()) return arg;
+        if (fname == "upper" || fname == "lower") {
+            if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::STRING));
+            std::string text = arg.get<std::string>();
+            for (char& c : text) {
+                c = static_cast<char>(fname == "upper" ? std::toupper(static_cast<unsigned char>(c)) : std::tolower(static_cast<unsigned char>(c)));
+            }
+            return ScalarValue::make_string(std::move(text));
+        }
+        if (fname == "length") {
+            if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
+        }
+        return ScalarValue::null(DataType(TypeId::FLOAT64));
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        ScalarValue left = eval_select_expr(bin->left(), batch, row, stream);
+        ScalarValue right = eval_select_expr(bin->right(), batch, row, stream);
+        if (left.is_null() || right.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+        double a = left.as_double();
+        double b = right.as_double();
+        switch (bin->op()) {
+            case sql::BinaryOp::Add: return ScalarValue::make_float64(a + b);
+            case sql::BinaryOp::Subtract: return ScalarValue::make_float64(a - b);
+            case sql::BinaryOp::Multiply: return ScalarValue::make_float64(a * b);
+            case sql::BinaryOp::Divide:
+                if (b == 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
+                return ScalarValue::make_float64(a / b);
+            default: return ScalarValue::null(DataType(TypeId::FLOAT64));
+        }
+    }
+    return ScalarValue::null(DataType(TypeId::FLOAT64));
+}
+
 // ProjectExecutor
 ProjectExecutor::ProjectExecutor(std::shared_ptr<planner::PhysicalProject> plan, std::unique_ptr<PhysicalExecutor> child)
     : plan_(std::move(plan)), child_(std::move(child)) {}
@@ -346,6 +396,12 @@ std::shared_ptr<storage::ColumnBatch> ProjectExecutor::next(ExecutionContext& ct
             if (in_col) {
                 result_batch->set_column(i, in_col);
             }
+            continue;
+        }
+        auto out_col = result_batch->column(i);
+        if (!out_col) continue;
+        for (size_t row = 0; row < input_batch->num_rows(); ++row) {
+            out_col->append_scalar(eval_select_expr(item.expr, *input_batch, row, ctx.stream()));
         }
     }
     return result_batch;
