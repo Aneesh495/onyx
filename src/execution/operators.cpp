@@ -465,6 +465,17 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "round") {
             return ScalarValue::make_float64(std::round(arg.as_double()));
         }
+        if (fname == "trunc" || fname == "truncate") {
+            double value = arg.as_double();
+            if (fname == "truncate" && func->arguments().size() >= 2) {
+                ScalarValue digits_value = eval_select_expr(func->arguments()[1], batch, row, stream);
+                if (digits_value.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+                double digits = digits_value.as_double();
+                double scale = std::pow(10.0, digits);
+                return ScalarValue::make_float64(std::trunc(value * scale) / scale);
+            }
+            return ScalarValue::make_float64(std::trunc(value));
+        }
         if (fname == "replace") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 3) {
                 return ScalarValue::null(DataType(TypeId::STRING));
