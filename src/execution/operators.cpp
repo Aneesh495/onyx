@@ -522,6 +522,30 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
         }
+        if (fname == "lpad" || fname == "rpad") {
+            if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
+                return ScalarValue::null(DataType(TypeId::STRING));
+            }
+            ScalarValue width_value = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (width_value.is_null()) return ScalarValue::null(DataType(TypeId::STRING));
+            long width = static_cast<long>(width_value.as_double());
+            std::string text = arg.get<std::string>();
+            std::string fill = " ";
+            if (func->arguments().size() >= 3) {
+                ScalarValue fill_value = eval_select_expr(func->arguments()[2], batch, row, stream);
+                if (fill_value.is_null() || fill_value.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::STRING));
+                fill = fill_value.get<std::string>();
+            }
+            if (width < 0) return ScalarValue::make_string("");
+            size_t target = static_cast<size_t>(width);
+            if (text.size() >= target) return ScalarValue::make_string(text.substr(0, target));
+            if (fill.empty()) return ScalarValue::make_string(text);
+            std::string pad;
+            while (pad.size() < target - text.size()) pad += fill;
+            pad.resize(target - text.size());
+            if (fname == "lpad") return ScalarValue::make_string(pad + text);
+            return ScalarValue::make_string(text + pad);
+        }
         if (fname == "greatest" || fname == "least") {
             double best = arg.as_double();
             for (size_t i = 1; i < func->arguments().size(); ++i) {
