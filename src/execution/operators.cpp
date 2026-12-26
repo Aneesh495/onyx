@@ -533,7 +533,6 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (pos == std::string::npos) return ScalarValue::make_float64(0.0);
             return ScalarValue::make_float64(static_cast<double>(pos + 1));
         }
-        }
         if (fname == "repeat") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::STRING));
