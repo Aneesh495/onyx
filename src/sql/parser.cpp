@@ -52,7 +52,8 @@ int Parser::get_precedence(TokenType type) const {
         case TokenType::Plus:
         case TokenType::Minus: return 4;
         case TokenType::Star:
-        case TokenType::Slash: return 5;
+        case TokenType::Slash:
+        case TokenType::Percent: return 5;
         default: return 0;
     }
 }
@@ -312,7 +313,11 @@ std::shared_ptr<Expr> Parser::parse_expression(int min_precedence) {
 
         advance(); // consume binary operator
         auto right = parse_expression(prec);
-        left = std::make_shared<BinaryExpr>(left, token_to_binary_op(op_type), right);
+        if (op_type == TokenType::Percent) {
+            left = std::make_shared<FunctionCallExpr>("mod", std::vector<std::shared_ptr<Expr>>{left, right});
+        } else {
+            left = std::make_shared<BinaryExpr>(left, token_to_binary_op(op_type), right);
+        }
     }
 
     return left;

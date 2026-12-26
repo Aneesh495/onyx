@@ -179,6 +179,7 @@ Token Lexer::next_token() {
         case '-': return Token{TokenType::Minus, "-", line_, cur_col};
         case '*': return Token{TokenType::Star, "*", line_, cur_col};
         case '/': return Token{TokenType::Slash, "/", line_, cur_col};
+        case '%': return Token{TokenType::Percent, "%", line_, cur_col};
         case ',': return Token{TokenType::Comma, ",", line_, cur_col};
         case ';': return Token{TokenType::Semicolon, ";", line_, cur_col};
         case '.': return Token{TokenType::Dot, ".", line_, cur_col};
