@@ -123,4 +123,16 @@ std::string IsNullExpr::to_string() const {
     return expr_->to_string() + (negated_ ? " IS NOT NULL" : " IS NULL");
 }
 
+
+std::string CaseExpr::to_string() const {
+    std::ostringstream oss;
+    oss << "CASE";
+    for (const auto& branch : branches_) {
+        oss << " WHEN " << branch.first->to_string() << " THEN " << branch.second->to_string();
+    }
+    if (else_expr_) oss << " ELSE " << else_expr_->to_string();
+    oss << " END";
+    return oss.str();
+}
+
 } // namespace onyx::sql
