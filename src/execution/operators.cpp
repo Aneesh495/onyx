@@ -468,6 +468,20 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "floor") {
             return ScalarValue::make_float64(std::floor(arg.as_double()));
         }
+        if (fname == "nullif") {
+            if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            ScalarValue other = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (other.is_null()) return arg;
+            if (arg.type().id == TypeId::STRING || other.type().id == TypeId::STRING) {
+                if (arg.type().id == TypeId::STRING && other.type().id == TypeId::STRING &&
+                    arg.get<std::string>() == other.get<std::string>()) {
+                    return ScalarValue::null(arg.type());
+                }
+                return arg;
+            }
+            if (arg.as_double() == other.as_double()) return ScalarValue::null(arg.type());
+            return arg;
+        }
         if (fname == "right") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::STRING));
