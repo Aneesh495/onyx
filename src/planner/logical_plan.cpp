@@ -196,6 +196,11 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         } else {
             std::vector<storage::Field> proj_fields;
             for (const auto& item : stmt.select_list) {
+                auto star = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr);
+                if (star && star->column_name() == "*" && item.alias.empty() && plan && plan->schema()) {
+                    for (const auto& field : plan->schema()->fields()) proj_fields.push_back(field);
+                    continue;
+                }
                 std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
                 proj_fields.push_back(storage::Field{col_name, DataType(TypeId::FLOAT64)});
             }
@@ -212,6 +217,11 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     if (project_after_sort) {
         std::vector<storage::Field> proj_fields;
         for (const auto& item : stmt.select_list) {
+            auto star = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr);
+            if (star && star->column_name() == "*" && item.alias.empty() && plan && plan->schema()) {
+                for (const auto& field : plan->schema()->fields()) proj_fields.push_back(field);
+                continue;
+            }
             std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
             proj_fields.push_back(storage::Field{col_name, DataType(TypeId::FLOAT64)});
         }
