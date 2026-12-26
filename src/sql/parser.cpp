@@ -427,6 +427,9 @@ std::shared_ptr<SelectStatement> Parser::parse_statement() {
     }
 
     match(TokenType::Semicolon);
+    if (!check(TokenType::EndOfFile)) {
+        throw ParserException("Unexpected token after statement: " + peek().to_string());
+    }
     return stmt;
 }
 
