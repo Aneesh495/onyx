@@ -226,7 +226,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
                     std::string fname = func->function_name();
                     for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
+                    if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring") projected = TypeId::STRING;
                 }
                 proj_fields.push_back(storage::Field{col_name, DataType(projected)});
             }
@@ -253,7 +253,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
                 std::string fname = func->function_name();
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
+                if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring") projected = TypeId::STRING;
             }
             proj_fields.push_back(storage::Field{col_name, DataType(projected)});
         }
