@@ -173,7 +173,18 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             agg_fields.push_back(storage::Field{name, DataType(key_type)});
         }
         for (size_t i = 0; i < aggs.size(); ++i) {
-            agg_fields.push_back(storage::Field{aggs[i]->function_name(), DataType(TypeId::FLOAT64)});
+            TypeId agg_type = TypeId::FLOAT64;
+            std::string fname = aggs[i]->function_name();
+            for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if ((fname == "min" || fname == "max") && !aggs[i]->arguments().empty() && plan && plan->schema()) {
+                if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(aggs[i]->arguments()[0])) {
+                    int idx = plan->schema()->find_field_idx(col->column_name());
+                    if (idx >= 0 && plan->schema()->field(static_cast<size_t>(idx)).type.id == TypeId::STRING) {
+                        agg_type = TypeId::STRING;
+                    }
+                }
+            }
+            agg_fields.push_back(storage::Field{aggs[i]->function_name(), DataType(agg_type)});
         }
         plan = std::make_shared<LogicalAggregate>(
             plan, stmt.group_by, aggs, std::make_shared<storage::Schema>(std::move(agg_fields)));
