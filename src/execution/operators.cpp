@@ -501,6 +501,11 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (n > text.size()) n = text.size();
             return ScalarValue::make_string(text.substr(text.size() - n));
         }
+        if (fname == "sqrt") {
+            double value = arg.as_double();
+            if (value < 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(std::sqrt(value));
+        }
         if (fname == "power" || fname == "pow") {
             if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
             ScalarValue exponent = eval_select_expr(func->arguments()[1], batch, row, stream);
