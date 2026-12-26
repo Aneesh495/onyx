@@ -53,6 +53,7 @@ enum class TokenType : uint16_t {
     Minus,
     Star,
     Slash,
+    Percent,
     Equal,
     NotEqual,
     LessThan,
