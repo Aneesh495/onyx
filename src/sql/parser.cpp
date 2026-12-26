@@ -136,6 +136,12 @@ std::shared_ptr<Expr> Parser::parse_primary() {
         return std::make_shared<ColumnRefExpr>("*");
     }
 
+    if (check(TokenType::Left) && cursor_ + 1 < tokens_.size() && tokens_[cursor_ + 1].type == TokenType::LeftParen) {
+        match(TokenType::Left);
+        auto func = parse_function_call("left");
+        return func;
+    }
+
     if (match(TokenType::Identifier)) {
         std::string name = tokens_[cursor_ - 1].text;
         if (match(TokenType::Dot)) {
