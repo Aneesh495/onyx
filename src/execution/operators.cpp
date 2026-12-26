@@ -566,6 +566,25 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (value <= 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(std::log(value));
         }
+        if (fname == "asin") {
+            double value = arg.as_double();
+            if (value < -1.0 || value > 1.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(std::asin(value));
+        }
+        if (fname == "acos") {
+            double value = arg.as_double();
+            if (value < -1.0 || value > 1.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(std::acos(value));
+        }
+        if (fname == "atan") {
+            return ScalarValue::make_float64(std::atan(arg.as_double()));
+        }
+        if (fname == "atan2") {
+            if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            ScalarValue other = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (other.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(std::atan2(arg.as_double(), other.as_double()));
+        }
         if (fname == "char_length" || fname == "character_length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
