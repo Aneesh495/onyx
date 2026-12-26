@@ -488,6 +488,19 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             std::reverse(text.begin(), text.end());
             return ScalarValue::make_string(std::move(text));
         }
+        if (fname == "right") {
+            if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
+                return ScalarValue::null(DataType(TypeId::STRING));
+            }
+            ScalarValue count_value = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (count_value.is_null()) return ScalarValue::null(DataType(TypeId::STRING));
+            const std::string& text = arg.get<std::string>();
+            long count = static_cast<long>(count_value.as_double());
+            if (count <= 0) return ScalarValue::make_string("");
+            size_t n = static_cast<size_t>(count);
+            if (n > text.size()) n = text.size();
+            return ScalarValue::make_string(text.substr(text.size() - n));
+        }
         if (fname == "lpad" || fname == "rpad") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::STRING));

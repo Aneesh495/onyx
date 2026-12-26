@@ -229,7 +229,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
                     std::string fname = func->function_name();
                     for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring" || fname == "trim" || fname == "ltrim" || fname == "rtrim" || fname == "replace" || fname == "concat" || fname == "nullif" || fname == "reverse" || fname == "lpad" || fname == "rpad") projected = TypeId::STRING;
+                    if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring" || fname == "trim" || fname == "ltrim" || fname == "rtrim" || fname == "replace" || fname == "concat" || fname == "nullif" || fname == "reverse" || fname == "right" || fname == "lpad" || fname == "rpad") projected = TypeId::STRING;
                     if (fname == "coalesce") {
                         for (const auto& argument : func->arguments()) {
                             if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(argument)) {
@@ -288,7 +288,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
                 std::string fname = func->function_name();
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring" || fname == "trim" || fname == "ltrim" || fname == "rtrim" || fname == "replace" || fname == "concat" || fname == "nullif" || fname == "reverse" || fname == "lpad" || fname == "rpad") projected = TypeId::STRING;
+                if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring" || fname == "trim" || fname == "ltrim" || fname == "rtrim" || fname == "replace" || fname == "concat" || fname == "nullif" || fname == "reverse" || fname == "right" || fname == "lpad" || fname == "rpad") projected = TypeId::STRING;
                     if (fname == "coalesce") {
                         for (const auto& argument : func->arguments()) {
                             if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(argument)) {
