@@ -1,3 +1,4 @@
+#include <cmath>
 #include "onyx/execution/operator.hpp"
 #include "onyx/kernels/kernel_launchers.hpp"
 #include "onyx/common/error.hpp"
@@ -395,6 +396,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
                 c = static_cast<char>(fname == "upper" ? std::toupper(static_cast<unsigned char>(c)) : std::tolower(static_cast<unsigned char>(c)));
             }
             return ScalarValue::make_string(std::move(text));
+        }
+        if (fname == "abs") {
+            return ScalarValue::make_float64(std::fabs(arg.as_double()));
+        }
+        if (fname == "round") {
+            return ScalarValue::make_float64(std::round(arg.as_double()));
         }
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
