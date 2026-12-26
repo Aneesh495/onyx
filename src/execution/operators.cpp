@@ -418,6 +418,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "round") {
             return ScalarValue::make_float64(std::round(arg.as_double()));
         }
+        if (fname == "reverse") {
+            if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::STRING));
+            std::string text = arg.get<std::string>();
+            std::reverse(text.begin(), text.end());
+            return ScalarValue::make_string(std::move(text));
+        }
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
