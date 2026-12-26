@@ -164,6 +164,15 @@ std::shared_ptr<Expr> Parser::parse_primary() {
         return expr;
     }
 
+    if (match(TokenType::Minus)) {
+        auto inner = parse_primary();
+        auto zero = std::make_shared<LiteralExpr>(ScalarValue::make_int64(0));
+        return std::make_shared<BinaryExpr>(zero, BinaryOp::Subtract, inner);
+    }
+    if (match(TokenType::Plus)) {
+        return parse_primary();
+    }
+
     if (match(TokenType::Not)) {
         auto inner = parse_expression(2);
         return negate_predicate(inner);
