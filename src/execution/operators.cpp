@@ -566,6 +566,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (value <= 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(std::log(value));
         }
+        if (fname == "degrees") {
+            return ScalarValue::make_float64(arg.as_double() * 180.0 / 3.14159265358979323846);
+        }
+        if (fname == "radians") {
+            return ScalarValue::make_float64(arg.as_double() * 3.14159265358979323846 / 180.0);
+        }
         if (fname == "char_length" || fname == "character_length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
