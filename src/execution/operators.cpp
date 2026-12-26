@@ -33,6 +33,8 @@ void ScanExecutor::close([[maybe_unused]] ExecutionContext& ctx) {
 }
 
 
+ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const storage::ColumnBatch& batch, size_t row, cudaStream_t stream);
+
 namespace {
 
 enum class Truth { False, True, Unknown };
@@ -84,6 +86,19 @@ EvalValue eval_value(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
             }
             return out;
         }
+        ScalarValue value = eval_select_expr(expr, batch, row, stream);
+        out.ok = true;
+        if (value.is_null()) {
+            out.is_null = true;
+            return out;
+        }
+        if (value.type().id == TypeId::STRING) {
+            out.is_string = true;
+            out.text = value.get<std::string>();
+        } else {
+            out.number = value.as_double();
+        }
+        return out;
         auto col = batch.column(func->function_name());
         if (!col) {
             std::string upper = func->function_name();
