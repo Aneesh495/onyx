@@ -1,8 +1,58 @@
 #include "onyx/planner/logical_plan.hpp"
 #include "onyx/common/error.hpp"
 #include <sstream>
+#include <cctype>
 
 namespace onyx::planner {
+
+static bool is_sql_aggregate_name(std::string fname) {
+    for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max";
+}
+
+static void collect_nested_aggregates(
+    const std::shared_ptr<sql::Expr>& expr,
+    std::vector<std::shared_ptr<sql::FunctionCallExpr>>& aggs) {
+    if (!expr) return;
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        if (is_sql_aggregate_name(func->function_name())) {
+            aggs.push_back(func);
+            return;
+        }
+        for (const auto& arg : func->arguments()) collect_nested_aggregates(arg, aggs);
+        return;
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        collect_nested_aggregates(bin->left(), aggs);
+        collect_nested_aggregates(bin->right(), aggs);
+    }
+}
+
+static std::shared_ptr<sql::Expr> replace_nested_aggregates(const std::shared_ptr<sql::Expr>& expr) {
+    if (!expr) return expr;
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        if (is_sql_aggregate_name(func->function_name())) {
+            return std::make_shared<sql::ColumnRefExpr>(func->function_name());
+        }
+        std::vector<std::shared_ptr<sql::Expr>> args;
+        for (const auto& arg : func->arguments()) args.push_back(replace_nested_aggregates(arg));
+        return std::make_shared<sql::FunctionCallExpr>(func->function_name(), std::move(args), func->distinct());
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        return std::make_shared<sql::BinaryExpr>(
+            replace_nested_aggregates(bin->left()),
+            bin->op(),
+            replace_nested_aggregates(bin->right()));
+    }
+    return expr;
+}
+
+static bool expr_contains_aggregate(const std::shared_ptr<sql::Expr>& expr) {
+    std::vector<std::shared_ptr<sql::FunctionCallExpr>> found;
+    collect_nested_aggregates(expr, found);
+    return !found.empty();
+}
+
 
 static std::string make_indent(int indent) {
     return std::string(indent * 2, ' ');
@@ -147,6 +197,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     // AGGREGATION / GROUP BY
     bool has_aggregates = !stmt.group_by.empty();
     std::vector<std::shared_ptr<sql::FunctionCallExpr>> aggs;
+    bool nested_aggregate = false;
     for (const auto& item : stmt.select_list) {
         if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
             std::string fname = func->function_name();
@@ -154,7 +205,13 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
                 has_aggregates = true;
                 aggs.push_back(func);
+                continue;
             }
+        }
+        if (expr_contains_aggregate(item.expr)) {
+            nested_aggregate = true;
+            has_aggregates = true;
+            collect_nested_aggregates(item.expr, aggs);
         }
     }
 
@@ -371,6 +428,20 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         }
         plan = std::make_shared<LogicalProject>(
             plan, stmt.select_list, std::make_shared<storage::Schema>(std::move(proj_fields)));
+    }
+
+
+    if (nested_aggregate && plan && plan->schema()) {
+        std::vector<sql::SelectItem> projected_items;
+        std::vector<storage::Field> projected_fields;
+        for (const auto& item : stmt.select_list) {
+            auto rewritten = replace_nested_aggregates(item.expr);
+            std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
+            projected_items.push_back(sql::SelectItem{rewritten, item.alias});
+            projected_fields.push_back(storage::Field{col_name, DataType(TypeId::FLOAT64)});
+        }
+        plan = std::make_shared<LogicalProject>(
+            plan, std::move(projected_items), std::make_shared<storage::Schema>(std::move(projected_fields)));
     }
 
     // LIMIT
