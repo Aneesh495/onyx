@@ -804,7 +804,7 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                 auto col = grouped->column(key_idx);
                 if (!col) continue;
                 if (state.keys[key_idx].is_null()) col->append_null();
-                else col->append_scalar(ScalarValue::make_float64(state.keys[key_idx].as_double()));
+                else col->append_scalar(state.keys[key_idx]);
             }
             for (size_t agg_idx = 0; agg_idx < plan_->agg_exprs().size(); ++agg_idx) {
                 auto col = grouped->column(state.keys.size() + agg_idx);
