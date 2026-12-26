@@ -147,8 +147,8 @@ void Column::append_scalar(const ScalarValue& val) {
         case TypeId::UINT16:  *reinterpret_cast<uint16_t*>(dst) = val.get<uint16_t>(); break;
         case TypeId::UINT32:  *reinterpret_cast<uint32_t*>(dst) = val.get<uint32_t>(); break;
         case TypeId::UINT64:  *reinterpret_cast<uint64_t*>(dst) = val.get<uint64_t>(); break;
-        case TypeId::FLOAT32: *reinterpret_cast<float*>(dst) = val.get<float>(); break;
-        case TypeId::FLOAT64: *reinterpret_cast<double*>(dst) = val.get<double>(); break;
+        case TypeId::FLOAT32: *reinterpret_cast<float*>(dst) = static_cast<float>(val.as_double()); break;
+        case TypeId::FLOAT64: *reinterpret_cast<double*>(dst) = val.as_double(); break;
         case TypeId::BOOLEAN: *reinterpret_cast<bool*>(dst) = val.get<bool>(); break;
         case TypeId::TIMESTAMP: *reinterpret_cast<int64_t*>(dst) = val.as_int64(); break;
         default: break;
