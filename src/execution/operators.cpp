@@ -482,6 +482,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (arg.as_double() == other.as_double()) return ScalarValue::null(arg.type());
             return arg;
         }
+        if (fname == "reverse") {
+            if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::STRING));
+            std::string text = arg.get<std::string>();
+            std::reverse(text.begin(), text.end());
+            return ScalarValue::make_string(std::move(text));
+        }
         if (fname == "lpad" || fname == "rpad") {
             if (arg.type().id != TypeId::STRING || func->arguments().size() < 2) {
                 return ScalarValue::null(DataType(TypeId::STRING));
