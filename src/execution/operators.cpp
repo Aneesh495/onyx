@@ -422,6 +422,9 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
                 return col->get_scalar(row);
             }
         }
+        if (fname == "pi" && func->arguments().empty()) {
+            return ScalarValue::make_float64(3.14159265358979323846);
+        }
         if (func->arguments().empty()) return ScalarValue::null(DataType(TypeId::FLOAT64));
         if (fname == "ifnull") {
             if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
@@ -585,6 +588,15 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             ScalarValue other = eval_select_expr(func->arguments()[1], batch, row, stream);
             if (other.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(std::atan2(arg.as_double(), other.as_double()));
+        }
+        if (fname == "sin") {
+            return ScalarValue::make_float64(std::sin(arg.as_double()));
+        }
+        if (fname == "cos") {
+            return ScalarValue::make_float64(std::cos(arg.as_double()));
+        }
+        if (fname == "tan") {
+            return ScalarValue::make_float64(std::tan(arg.as_double()));
         }
         if (fname == "char_length" || fname == "character_length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
