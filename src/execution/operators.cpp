@@ -413,6 +413,41 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             case sql::BinaryOp::Divide:
                 if (b == 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
                 return ScalarValue::make_float64(a / b);
+            case sql::BinaryOp::Equal:
+            case sql::BinaryOp::NotEqual:
+            case sql::BinaryOp::LessThan:
+            case sql::BinaryOp::LessThanOrEqual:
+            case sql::BinaryOp::GreaterThan:
+            case sql::BinaryOp::GreaterThanOrEqual: {
+                bool result = false;
+                if (left.type().id == TypeId::STRING || right.type().id == TypeId::STRING) {
+                    if (left.type().id != TypeId::STRING || right.type().id != TypeId::STRING) {
+                        return ScalarValue::null(DataType(TypeId::BOOLEAN));
+                    }
+                    const std::string& sa = left.get<std::string>();
+                    const std::string& sb = right.get<std::string>();
+                    switch (bin->op()) {
+                        case sql::BinaryOp::Equal: result = sa == sb; break;
+                        case sql::BinaryOp::NotEqual: result = sa != sb; break;
+                        case sql::BinaryOp::LessThan: result = sa < sb; break;
+                        case sql::BinaryOp::LessThanOrEqual: result = sa <= sb; break;
+                        case sql::BinaryOp::GreaterThan: result = sa > sb; break;
+                        case sql::BinaryOp::GreaterThanOrEqual: result = sa >= sb; break;
+                        default: break;
+                    }
+                } else {
+                    switch (bin->op()) {
+                        case sql::BinaryOp::Equal: result = a == b; break;
+                        case sql::BinaryOp::NotEqual: result = a != b; break;
+                        case sql::BinaryOp::LessThan: result = a < b; break;
+                        case sql::BinaryOp::LessThanOrEqual: result = a <= b; break;
+                        case sql::BinaryOp::GreaterThan: result = a > b; break;
+                        case sql::BinaryOp::GreaterThanOrEqual: result = a >= b; break;
+                        default: break;
+                    }
+                }
+                return ScalarValue::make_bool(result);
+            }
             default: return ScalarValue::null(DataType(TypeId::FLOAT64));
         }
     }
