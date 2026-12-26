@@ -1,3 +1,4 @@
+#include <cmath>
 #include "onyx/execution/operator.hpp"
 #include "onyx/kernels/kernel_launchers.hpp"
 #include "onyx/common/error.hpp"
@@ -182,7 +183,7 @@ Truth eval_predicate(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
         if (left == Truth::False && right == Truth::False) return Truth::False;
         return Truth::Unknown;
     }
-    if (bin->op() == sql::BinaryOp::Like) {
+    if (bin->op() == sql::BinaryOp::Like || bin->op() == sql::BinaryOp::NotLike) {
         EvalValue left = eval_value(bin->left(), batch, row, stream);
         EvalValue right = eval_value(bin->right(), batch, row, stream);
         if (!left.ok || !right.ok) {
@@ -211,7 +212,9 @@ Truth eval_predicate(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
             }
             prev.swap(cur);
         }
-        return prev[pattern.size()] ? Truth::True : Truth::False;
+        bool matched = prev[pattern.size()];
+        if (bin->op() == sql::BinaryOp::NotLike) matched = !matched;
+        return matched ? Truth::True : Truth::False;
     }
     if (!is_comparison(bin->op())) {
         supported = false;
@@ -279,7 +282,7 @@ std::shared_ptr<storage::ColumnBatch> FilterExecutor::next(ExecutionContext& ctx
         if (simple) {
             auto ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(simple->left());
             auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(simple->right());
-            if (simple->op() == sql::BinaryOp::Like) scalar_filter = true;
+            if (simple->op() == sql::BinaryOp::Like || simple->op() == sql::BinaryOp::NotLike) scalar_filter = true;
             if (ref) {
                 auto col = input_batch->column(ref->column_name());
                 if (col && col->type().id == TypeId::STRING) scalar_filter = true;
@@ -383,7 +386,22 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
     if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
         std::string fname = func->function_name();
         for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
+            auto col = batch.column(func->function_name());
+            if (!col) col = batch.column(fname);
+            if (col) {
+                if (col->is_on_device()) col->to_host(stream);
+                return col->get_scalar(row);
+            }
+        }
         if (func->arguments().empty()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+        if (fname == "coalesce") {
+            for (const auto& argument : func->arguments()) {
+                ScalarValue value = eval_select_expr(argument, batch, row, stream);
+                if (!value.is_null()) return value;
+            }
+            return ScalarValue::null(DataType(TypeId::STRING));
+        }
         ScalarValue arg = eval_select_expr(func->arguments()[0], batch, row, stream);
         if (arg.is_null()) return arg;
         if (fname == "upper" || fname == "lower") {
@@ -393,6 +411,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
                 c = static_cast<char>(fname == "upper" ? std::toupper(static_cast<unsigned char>(c)) : std::tolower(static_cast<unsigned char>(c)));
             }
             return ScalarValue::make_string(std::move(text));
+        }
+        if (fname == "abs") {
+            return ScalarValue::make_float64(std::fabs(arg.as_double()));
+        }
+        if (fname == "round") {
+            return ScalarValue::make_float64(std::round(arg.as_double()));
         }
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
@@ -419,6 +443,19 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             }
             return ScalarValue::make_string(text.substr(offset, count));
         }
+        if (fname == "count" || fname == "sum" || fname == "avg" || fname == "min" || fname == "max") {
+            auto col = batch.column(func->function_name());
+            if (!col) {
+                std::string upper = func->function_name();
+                for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                col = batch.column(upper);
+            }
+            if (!col) col = batch.column(fname);
+            if (col) {
+                if (col->is_on_device()) col->to_host(stream);
+                return col->get_scalar(row);
+            }
+        }
         return ScalarValue::null(DataType(TypeId::FLOAT64));
     }
     if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
@@ -434,6 +471,41 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             case sql::BinaryOp::Divide:
                 if (b == 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
                 return ScalarValue::make_float64(a / b);
+            case sql::BinaryOp::Equal:
+            case sql::BinaryOp::NotEqual:
+            case sql::BinaryOp::LessThan:
+            case sql::BinaryOp::LessThanOrEqual:
+            case sql::BinaryOp::GreaterThan:
+            case sql::BinaryOp::GreaterThanOrEqual: {
+                bool result = false;
+                if (left.type().id == TypeId::STRING || right.type().id == TypeId::STRING) {
+                    if (left.type().id != TypeId::STRING || right.type().id != TypeId::STRING) {
+                        return ScalarValue::null(DataType(TypeId::BOOLEAN));
+                    }
+                    const std::string& sa = left.get<std::string>();
+                    const std::string& sb = right.get<std::string>();
+                    switch (bin->op()) {
+                        case sql::BinaryOp::Equal: result = sa == sb; break;
+                        case sql::BinaryOp::NotEqual: result = sa != sb; break;
+                        case sql::BinaryOp::LessThan: result = sa < sb; break;
+                        case sql::BinaryOp::LessThanOrEqual: result = sa <= sb; break;
+                        case sql::BinaryOp::GreaterThan: result = sa > sb; break;
+                        case sql::BinaryOp::GreaterThanOrEqual: result = sa >= sb; break;
+                        default: break;
+                    }
+                } else {
+                    switch (bin->op()) {
+                        case sql::BinaryOp::Equal: result = a == b; break;
+                        case sql::BinaryOp::NotEqual: result = a != b; break;
+                        case sql::BinaryOp::LessThan: result = a < b; break;
+                        case sql::BinaryOp::LessThanOrEqual: result = a <= b; break;
+                        case sql::BinaryOp::GreaterThan: result = a > b; break;
+                        case sql::BinaryOp::GreaterThanOrEqual: result = a >= b; break;
+                        default: break;
+                    }
+                }
+                return ScalarValue::make_bool(result);
+            }
             default: return ScalarValue::null(DataType(TypeId::FLOAT64));
         }
     }
