@@ -542,6 +542,16 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (fname == "lpad") return ScalarValue::make_string(pad + text);
             return ScalarValue::make_string(text + pad);
         }
+        if (fname == "greatest" || fname == "least") {
+            double best = arg.as_double();
+            for (size_t i = 1; i < func->arguments().size(); ++i) {
+                ScalarValue value = eval_select_expr(func->arguments()[i], batch, row, stream);
+                if (value.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+                double current = value.as_double();
+                if (fname == "greatest" ? current > best : current < best) best = current;
+            }
+            return ScalarValue::make_float64(best);
+        }
         if (fname == "sign") {
             double value = arg.as_double();
             double signed_value = value > 0.0 ? 1.0 : (value < 0.0 ? -1.0 : 0.0);
