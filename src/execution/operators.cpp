@@ -909,6 +909,12 @@ std::shared_ptr<storage::ColumnBatch> SortExecutor::next(ExecutionContext& ctx) 
                         if (va.is_null() && vb.is_null()) return false;
                         return vb.is_null();
                     }
+                    if (va.type().id == TypeId::STRING || vb.type().id == TypeId::STRING) {
+                        if (va.type().id != TypeId::STRING || vb.type().id != TypeId::STRING) return false;
+                        const std::string& sa = va.get<std::string>();
+                        const std::string& sb = vb.get<std::string>();
+                        return ascending ? sa < sb : sa > sb;
+                    }
                     double da = va.as_double();
                     double db = vb.as_double();
                     return ascending ? da < db : da > db;
