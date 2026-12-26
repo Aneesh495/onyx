@@ -402,6 +402,16 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             }
             return ScalarValue::null(DataType(TypeId::STRING));
         }
+        if (fname == "concat") {
+            std::string out;
+            for (const auto& argument : func->arguments()) {
+                ScalarValue value = eval_select_expr(argument, batch, row, stream);
+                if (value.is_null()) return ScalarValue::null(DataType(TypeId::STRING));
+                if (value.type().id == TypeId::STRING) out += value.get<std::string>();
+                else out += std::to_string(value.as_double());
+            }
+            return ScalarValue::make_string(std::move(out));
+        }
         ScalarValue arg = eval_select_expr(func->arguments()[0], batch, row, stream);
         if (arg.is_null()) return arg;
         if (fname == "upper" || fname == "lower") {
@@ -451,6 +461,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
                 text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
             }
             return ScalarValue::make_string(std::move(text));
+        }
+        if (fname == "ceil" || fname == "ceiling") {
+            return ScalarValue::make_float64(std::ceil(arg.as_double()));
+        }
+        if (fname == "floor") {
+            return ScalarValue::make_float64(std::floor(arg.as_double()));
         }
         if (fname == "reverse") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::STRING));
