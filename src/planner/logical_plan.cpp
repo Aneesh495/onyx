@@ -161,7 +161,12 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(stmt.group_by[i])) {
                 name = col->column_name();
             }
-            agg_fields.push_back(storage::Field{name, DataType(TypeId::FLOAT64)});
+            TypeId key_type = TypeId::FLOAT64;
+            if (plan && plan->schema()) {
+                int idx = plan->schema()->find_field_idx(name);
+                if (idx >= 0) key_type = plan->schema()->field(static_cast<size_t>(idx)).type.id;
+            }
+            agg_fields.push_back(storage::Field{name, DataType(key_type)});
         }
         for (size_t i = 0; i < aggs.size(); ++i) {
             agg_fields.push_back(storage::Field{aggs[i]->function_name(), DataType(TypeId::FLOAT64)});
