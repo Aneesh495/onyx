@@ -395,6 +395,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             }
         }
         if (func->arguments().empty()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+        if (fname == "ifnull") {
+            if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            ScalarValue first = eval_select_expr(func->arguments()[0], batch, row, stream);
+            if (!first.is_null()) return first;
+            return eval_select_expr(func->arguments()[1], batch, row, stream);
+        }
         if (fname == "coalesce") {
             for (const auto& argument : func->arguments()) {
                 ScalarValue value = eval_select_expr(argument, batch, row, stream);
@@ -515,6 +521,14 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "char_length" || fname == "character_length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
+        }
+        if (fname == "mod") {
+            if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            ScalarValue divisor = eval_select_expr(func->arguments()[1], batch, row, stream);
+            if (divisor.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            double d = divisor.as_double();
+            if (d == 0.0) return ScalarValue::null(DataType(TypeId::FLOAT64));
+            return ScalarValue::make_float64(std::fmod(arg.as_double(), d));
         }
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
