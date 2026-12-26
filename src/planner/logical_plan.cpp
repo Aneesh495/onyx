@@ -268,8 +268,56 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     }
 
     // ORDER BY
-    if (!stmt.order_by.empty()) {
-        plan = std::make_shared<LogicalSort>(plan, stmt.order_by);
+    std::vector<sql::OrderByItem> order_by = stmt.order_by;
+    if (!order_by.empty()) {
+        struct SelectOutput {
+            std::shared_ptr<sql::Expr> expr;
+            std::string name;
+        };
+        std::vector<SelectOutput> outputs;
+        for (const auto& item : stmt.select_list) {
+            auto star = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr);
+            if (star && star->column_name() == "*" && item.alias.empty()) {
+                if (plan && plan->schema()) {
+                    for (const auto& field : plan->schema()->fields()) {
+                        outputs.push_back(SelectOutput{
+                            std::make_shared<sql::ColumnRefExpr>(field.name), field.name});
+                    }
+                }
+                continue;
+            }
+            std::string name = item.alias.empty() ? item.expr->to_string() : item.alias;
+            if (has_aggregates) {
+                if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr)) {
+                    name = item.alias.empty() ? col->column_name() : item.alias;
+                    if (plan && plan->schema() && plan->schema()->find_field_idx(name) < 0) {
+                        name = col->column_name();
+                    }
+                } else if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
+                    name = item.alias.empty() ? func->function_name() : item.alias;
+                    if (plan && plan->schema() && plan->schema()->find_field_idx(name) < 0) {
+                        name = func->function_name();
+                    }
+                }
+            }
+            outputs.push_back(SelectOutput{item.expr, name});
+        }
+        for (auto& item : order_by) {
+            auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(item.expr);
+            if (!lit || lit->value().type().id != TypeId::INT64) continue;
+            long long ordinal = static_cast<long long>(lit->value().as_double());
+            if (ordinal < 1 || static_cast<size_t>(ordinal) > outputs.size()) {
+                throw PlannerException("ORDER BY position is not in the select list");
+            }
+            const auto& out = outputs[static_cast<size_t>(ordinal - 1)];
+            bool name_present = plan && plan->schema() && plan->schema()->find_field_idx(out.name) >= 0;
+            if (name_present) {
+                item.expr = std::make_shared<sql::ColumnRefExpr>(out.name);
+            } else {
+                item.expr = out.expr;
+            }
+        }
+        plan = std::make_shared<LogicalSort>(plan, order_by);
     }
 
     if (project_after_sort) {
