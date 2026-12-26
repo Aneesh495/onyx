@@ -227,7 +227,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                     std::string fname = func->function_name();
                     for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring" || fname == "trim" || fname == "ltrim" || fname == "rtrim" || fname == "replace") projected = TypeId::STRING;
-                    if (fname == "coalesce") {
+                    if (fname == "coalesce" || fname == "ifnull") {
                         for (const auto& argument : func->arguments()) {
                             if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(argument)) {
                                 if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
@@ -283,7 +283,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 std::string fname = func->function_name();
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (fname == "upper" || fname == "lower" || fname == "substr" || fname == "substring" || fname == "trim" || fname == "ltrim" || fname == "rtrim" || fname == "replace") projected = TypeId::STRING;
-                    if (fname == "coalesce") {
+                    if (fname == "coalesce" || fname == "ifnull") {
                         for (const auto& argument : func->arguments()) {
                             if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(argument)) {
                                 if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
