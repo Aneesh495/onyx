@@ -48,7 +48,10 @@ void launch_grouped_aggregate(
     std::vector<GroupAggregateSlot>& out_table,
     cudaStream_t stream)
 {
-    if (num_rows == 0) return;
+    if (num_rows == 0) {
+        out_table.clear();
+        return;
+    }
 
     size_t table_capacity = bit_utils::next_power_of_two(std::max(num_rows * 2, static_cast<size_t>(1024)));
     out_table.resize(table_capacity);
