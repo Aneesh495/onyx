@@ -518,6 +518,11 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
             if (exponent.is_null()) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(std::pow(arg.as_double(), exponent.as_double()));
         }
+        if (fname == "sign") {
+            double value = arg.as_double();
+            double signed_value = value > 0.0 ? 1.0 : (value < 0.0 ? -1.0 : 0.0);
+            return ScalarValue::make_float64(signed_value);
+        }
         if (fname == "mod") {
             if (func->arguments().size() < 2) return ScalarValue::null(DataType(TypeId::FLOAT64));
             ScalarValue divisor = eval_select_expr(func->arguments()[1], batch, row, stream);
