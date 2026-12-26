@@ -76,6 +76,37 @@ BinaryOp Parser::token_to_binary_op(TokenType type) const {
     }
 }
 
+
+static std::shared_ptr<Expr> negate_predicate(const std::shared_ptr<Expr>& expr) {
+    if (auto is_null = std::dynamic_pointer_cast<IsNullExpr>(expr)) {
+        return std::make_shared<IsNullExpr>(is_null->expr(), !is_null->negated());
+    }
+    auto bin = std::dynamic_pointer_cast<BinaryExpr>(expr);
+    if (!bin) {
+        throw ParserException("NOT requires a predicate");
+    }
+    switch (bin->op()) {
+        case BinaryOp::Equal:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::NotEqual, bin->right());
+        case BinaryOp::NotEqual:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::Equal, bin->right());
+        case BinaryOp::LessThan:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::GreaterThanOrEqual, bin->right());
+        case BinaryOp::LessThanOrEqual:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::GreaterThan, bin->right());
+        case BinaryOp::GreaterThan:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::LessThanOrEqual, bin->right());
+        case BinaryOp::GreaterThanOrEqual:
+            return std::make_shared<BinaryExpr>(bin->left(), BinaryOp::LessThan, bin->right());
+        case BinaryOp::And:
+            return std::make_shared<BinaryExpr>(negate_predicate(bin->left()), BinaryOp::Or, negate_predicate(bin->right()));
+        case BinaryOp::Or:
+            return std::make_shared<BinaryExpr>(negate_predicate(bin->left()), BinaryOp::And, negate_predicate(bin->right()));
+        default:
+            throw ParserException("NOT is not supported for this predicate");
+    }
+}
+
 std::shared_ptr<Expr> Parser::parse_primary() {
     if (match(TokenType::IntegerLiteral)) {
         int64_t val = std::stoll(tokens_[cursor_ - 1].text);
@@ -121,6 +152,11 @@ std::shared_ptr<Expr> Parser::parse_primary() {
         auto expr = parse_expression(0);
         consume(TokenType::RightParen, "Expected ')' after expression");
         return expr;
+    }
+
+    if (match(TokenType::Not)) {
+        auto inner = parse_expression(2);
+        return negate_predicate(inner);
     }
 
     throw ParserException("Unexpected token in primary expression: " + peek().to_string());
