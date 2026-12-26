@@ -96,6 +96,15 @@ bool is_comparison(sql::BinaryOp op) {
 }
 
 Truth eval_predicate(const std::shared_ptr<sql::Expr>& expr, const storage::ColumnBatch& batch, size_t row, cudaStream_t stream, bool& supported) {
+    if (auto is_null = std::dynamic_pointer_cast<sql::IsNullExpr>(expr)) {
+        EvalValue value = eval_value(is_null->expr(), batch, row, stream);
+        if (!value.ok) {
+            supported = false;
+            return Truth::Unknown;
+        }
+        bool matched = is_null->negated() ? !value.is_null : value.is_null;
+        return matched ? Truth::True : Truth::False;
+    }
     auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr);
     if (!bin) {
         supported = false;

@@ -118,4 +118,8 @@ std::string SelectStatement::to_string() const {
     return oss.str();
 }
 
+std::string IsNullExpr::to_string() const {
+    return expr_->to_string() + (negated_ ? " IS NOT NULL" : " IS NULL");
+}
+
 } // namespace onyx::sql
