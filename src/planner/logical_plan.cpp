@@ -157,13 +157,20 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     if (has_aggregates) {
         std::vector<storage::Field> agg_fields;
         for (size_t i = 0; i < stmt.group_by.size(); ++i) {
-            agg_fields.push_back(storage::Field{"group_" + std::to_string(i), DataType(TypeId::FLOAT64)});
+            std::string name = "group_" + std::to_string(i);
+            if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(stmt.group_by[i])) {
+                name = col->column_name();
+            }
+            agg_fields.push_back(storage::Field{name, DataType(TypeId::FLOAT64)});
         }
         for (size_t i = 0; i < aggs.size(); ++i) {
             agg_fields.push_back(storage::Field{aggs[i]->function_name(), DataType(TypeId::FLOAT64)});
         }
         plan = std::make_shared<LogicalAggregate>(
             plan, stmt.group_by, aggs, std::make_shared<storage::Schema>(std::move(agg_fields)));
+        if (stmt.having_clause) {
+            plan = std::make_shared<LogicalFilter>(plan, stmt.having_clause);
+        }
     }
 
     bool project_after_sort = false;

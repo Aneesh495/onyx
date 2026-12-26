@@ -53,6 +53,21 @@ EvalValue eval_value(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
         }
         return out;
     }
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        auto col = batch.column(func->function_name());
+        if (!col) {
+            std::string upper = func->function_name();
+            for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            col = batch.column(upper);
+        }
+        if (!col) return out;
+        if (col->is_on_device()) col->to_host(stream);
+        ScalarValue v = col->get_scalar(row);
+        out.ok = true;
+        if (v.is_null()) out.is_null = true;
+        else out.number = v.as_double();
+        return out;
+    }
     if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
         auto col = batch.column(col_ref->column_name());
         if (!col) return out;
