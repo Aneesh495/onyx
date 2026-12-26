@@ -15,6 +15,7 @@ std::string_view token_type_name(TokenType type) {
         case TokenType::Where:              return "WHERE";
         case TokenType::Group:              return "GROUP";
         case TokenType::By:                 return "BY";
+        case TokenType::Distinct:           return "DISTINCT";
         case TokenType::Having:             return "HAVING";
         case TokenType::Order:              return "ORDER";
         case TokenType::Asc:                return "ASC";

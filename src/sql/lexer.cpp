@@ -11,6 +11,7 @@ static const std::unordered_map<std::string, TokenType> KEYWORDS = {
     {"group", TokenType::Group},
     {"by", TokenType::By},
     {"having", TokenType::Having},
+    {"distinct", TokenType::Distinct},
     {"order", TokenType::Order},
     {"asc", TokenType::Asc},
     {"desc", TokenType::Desc},
