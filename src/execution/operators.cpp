@@ -418,6 +418,12 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "round") {
             return ScalarValue::make_float64(std::round(arg.as_double()));
         }
+        if (fname == "ceil" || fname == "ceiling") {
+            return ScalarValue::make_float64(std::ceil(arg.as_double()));
+        }
+        if (fname == "floor") {
+            return ScalarValue::make_float64(std::floor(arg.as_double()));
+        }
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
