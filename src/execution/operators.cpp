@@ -418,6 +418,28 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "round") {
             return ScalarValue::make_float64(std::round(arg.as_double()));
         }
+        if (fname == "replace") {
+            if (arg.type().id != TypeId::STRING || func->arguments().size() < 3) {
+                return ScalarValue::null(DataType(TypeId::STRING));
+            }
+            ScalarValue from_value = eval_select_expr(func->arguments()[1], batch, row, stream);
+            ScalarValue to_value = eval_select_expr(func->arguments()[2], batch, row, stream);
+            if (from_value.is_null() || to_value.is_null()) return ScalarValue::null(DataType(TypeId::STRING));
+            if (from_value.type().id != TypeId::STRING || to_value.type().id != TypeId::STRING) {
+                return ScalarValue::null(DataType(TypeId::STRING));
+            }
+            std::string text = arg.get<std::string>();
+            const std::string& from = from_value.get<std::string>();
+            const std::string& to = to_value.get<std::string>();
+            if (!from.empty()) {
+                size_t pos = 0;
+                while ((pos = text.find(from, pos)) != std::string::npos) {
+                    text.replace(pos, from.size(), to);
+                    pos += to.size();
+                }
+            }
+            return ScalarValue::make_string(std::move(text));
+        }
         if (fname == "trim" || fname == "ltrim" || fname == "rtrim") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::STRING));
             std::string text = arg.get<std::string>();
