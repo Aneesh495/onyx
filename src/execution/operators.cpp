@@ -418,6 +418,18 @@ ScalarValue eval_select_expr(const std::shared_ptr<sql::Expr>& expr, const stora
         if (fname == "round") {
             return ScalarValue::make_float64(std::round(arg.as_double()));
         }
+        if (fname == "trim" || fname == "ltrim" || fname == "rtrim") {
+            if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::STRING));
+            std::string text = arg.get<std::string>();
+            auto not_space = [](unsigned char c) { return !std::isspace(c); };
+            if (fname != "rtrim") {
+                text.erase(text.begin(), std::find_if(text.begin(), text.end(), not_space));
+            }
+            if (fname != "ltrim") {
+                text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
+            }
+            return ScalarValue::make_string(std::move(text));
+        }
         if (fname == "length") {
             if (arg.type().id != TypeId::STRING) return ScalarValue::null(DataType(TypeId::FLOAT64));
             return ScalarValue::make_float64(static_cast<double>(arg.get<std::string>().size()));
