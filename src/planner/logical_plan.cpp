@@ -212,6 +212,20 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                     for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
                 }
+                if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(item.expr)) {
+                    switch (bin->op()) {
+                        case sql::BinaryOp::Equal:
+                        case sql::BinaryOp::NotEqual:
+                        case sql::BinaryOp::LessThan:
+                        case sql::BinaryOp::LessThanOrEqual:
+                        case sql::BinaryOp::GreaterThan:
+                        case sql::BinaryOp::GreaterThanOrEqual:
+                            projected = TypeId::BOOLEAN;
+                            break;
+                        default:
+                            break;
+                    }
+                }
                 proj_fields.push_back(storage::Field{col_name, DataType(projected)});
             }
             plan = std::make_shared<LogicalProject>(
@@ -238,6 +252,20 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 std::string fname = func->function_name();
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
+            }
+            if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(item.expr)) {
+                switch (bin->op()) {
+                    case sql::BinaryOp::Equal:
+                    case sql::BinaryOp::NotEqual:
+                    case sql::BinaryOp::LessThan:
+                    case sql::BinaryOp::LessThanOrEqual:
+                    case sql::BinaryOp::GreaterThan:
+                    case sql::BinaryOp::GreaterThanOrEqual:
+                        projected = TypeId::BOOLEAN;
+                        break;
+                    default:
+                        break;
+                }
             }
             proj_fields.push_back(storage::Field{col_name, DataType(projected)});
         }
