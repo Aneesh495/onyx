@@ -227,6 +227,21 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                     std::string fname = func->function_name();
                     for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
+                    if (fname == "coalesce") {
+                        for (const auto& argument : func->arguments()) {
+                            if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(argument)) {
+                                if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
+                            }
+                            if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(argument)) {
+                                if (plan && plan->schema()) {
+                                    int idx = plan->schema()->find_field_idx(col->column_name());
+                                    if (idx >= 0 && plan->schema()->field(static_cast<size_t>(idx)).type.id == TypeId::STRING) {
+                                        projected = TypeId::STRING;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 proj_fields.push_back(storage::Field{col_name, DataType(projected)});
             }
@@ -254,6 +269,21 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 std::string fname = func->function_name();
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (fname == "upper" || fname == "lower") projected = TypeId::STRING;
+                    if (fname == "coalesce") {
+                        for (const auto& argument : func->arguments()) {
+                            if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(argument)) {
+                                if (lit->value().type().id == TypeId::STRING) projected = TypeId::STRING;
+                            }
+                            if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(argument)) {
+                                if (plan && plan->schema()) {
+                                    int idx = plan->schema()->find_field_idx(col->column_name());
+                                    if (idx >= 0 && plan->schema()->field(static_cast<size_t>(idx)).type.id == TypeId::STRING) {
+                                        projected = TypeId::STRING;
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
             proj_fields.push_back(storage::Field{col_name, DataType(projected)});
         }
