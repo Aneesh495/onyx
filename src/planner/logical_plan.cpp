@@ -183,6 +183,74 @@ static std::shared_ptr<sql::Expr> replace_select_alias(
     return expr;
 }
 
+
+struct KnownColumns {
+    std::vector<std::pair<std::string, std::string>> qualified; // qualifier, column
+    std::vector<std::string> columns;
+    std::vector<std::string> aliases;
+};
+
+static void collect_column_refs(const std::shared_ptr<sql::Expr>& expr, std::vector<const sql::ColumnRefExpr*>& refs) {
+    if (!expr) return;
+    if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
+        refs.push_back(col.get());
+        return;
+    }
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        for (const auto& arg : func->arguments()) collect_column_refs(arg, refs);
+        return;
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        collect_column_refs(bin->left(), refs);
+        collect_column_refs(bin->right(), refs);
+        return;
+    }
+    if (auto is_null = std::dynamic_pointer_cast<sql::IsNullExpr>(expr)) {
+        collect_column_refs(is_null->expr(), refs);
+        return;
+    }
+    if (auto case_expr = std::dynamic_pointer_cast<sql::CaseExpr>(expr)) {
+        for (const auto& branch : case_expr->branches()) {
+            collect_column_refs(branch.first, refs);
+            collect_column_refs(branch.second, refs);
+        }
+        collect_column_refs(case_expr->else_expr(), refs);
+    }
+}
+
+static bool known_column(const sql::ColumnRefExpr& ref, const KnownColumns& known, bool allow_select_alias) {
+    if (ref.column_name() == "*") return true;
+    if (!ref.table_name().empty()) {
+        for (const auto& item : known.qualified) {
+            if (item.first == ref.table_name() && item.second == ref.column_name()) return true;
+        }
+        return false;
+    }
+    for (const auto& name : known.columns) {
+        if (name == ref.column_name()) return true;
+    }
+    if (allow_select_alias) {
+        for (const auto& name : known.aliases) {
+            if (name == ref.column_name()) return true;
+        }
+    }
+    return false;
+}
+
+static void require_known_columns(
+    const std::shared_ptr<sql::Expr>& expr,
+    const KnownColumns& known,
+    bool allow_select_alias) {
+    std::vector<const sql::ColumnRefExpr*> refs;
+    collect_column_refs(expr, refs);
+    for (const auto* ref : refs) {
+        if (!known_column(*ref, known, allow_select_alias)) {
+            std::string name = ref->table_name().empty() ? ref->column_name() : ref->table_name() + "." + ref->column_name();
+            throw PlannerException("unknown column: " + name);
+        }
+    }
+}
+
 static std::string make_indent(int indent) {
     return std::string(indent * 2, ' ');
 }
@@ -316,6 +384,33 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         for (const auto& f : right_table->schema()->fields()) right_cols.push_back(f.name);
         auto right_scan = std::make_shared<LogicalScan>(j.table_name, right_table->schema(), right_cols, j.table_alias);
         plan = std::make_shared<LogicalJoin>(plan, right_scan, j.on_condition, j.is_left);
+    }
+
+    KnownColumns known;
+    auto add_table = [&](const std::string& table_name, const std::string& alias, const std::shared_ptr<storage::Schema>& schema) {
+        std::string qualifier = alias.empty() ? table_name : alias;
+        for (const auto& field : schema->fields()) {
+            known.columns.push_back(field.name);
+            known.qualified.push_back({qualifier, field.name});
+            if (!alias.empty() && alias != table_name) known.qualified.push_back({table_name, field.name});
+        }
+    };
+    add_table(stmt.from_table, stmt.from_alias, table->schema());
+    for (const auto& j : stmt.joins) {
+        auto joined = catalog.get_table(j.table_name);
+        if (joined) add_table(j.table_name, j.table_alias, joined->schema());
+    }
+    for (const auto& item : stmt.select_list) {
+        if (!item.alias.empty()) known.aliases.push_back(item.alias);
+        require_known_columns(item.expr, known, false);
+    }
+    if (stmt.where_clause) require_known_columns(stmt.where_clause, known, false);
+    for (const auto& expr : stmt.group_by) require_known_columns(expr, known, false);
+    for (const auto& j : stmt.joins) require_known_columns(j.on_condition, known, false);
+    if (stmt.having_clause) require_known_columns(stmt.having_clause, known, true);
+    for (const auto& item : stmt.order_by) {
+        if (auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(item.expr)) continue;
+        require_known_columns(item.expr, known, true);
     }
 
     // WHERE
