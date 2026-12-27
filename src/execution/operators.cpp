@@ -118,6 +118,17 @@ EvalValue eval_value(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
         return out;
     }
     if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        if (bin->op() == sql::BinaryOp::Concat) {
+            ScalarValue value = eval_select_expr(expr, batch, row, stream);
+            out.ok = true;
+            if (value.is_null()) {
+                out.is_null = true;
+                return out;
+            }
+            out.is_string = true;
+            out.text = value.get<std::string>();
+            return out;
+        }
         if (bin->op() == sql::BinaryOp::Add || bin->op() == sql::BinaryOp::Subtract ||
             bin->op() == sql::BinaryOp::Multiply || bin->op() == sql::BinaryOp::Divide) {
             EvalValue left = eval_value(bin->left(), batch, row, stream);
