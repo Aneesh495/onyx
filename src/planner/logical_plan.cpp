@@ -65,6 +65,9 @@ static bool expr_yields_string(
                fname == "concat" || fname == "reverse" || fname == "right" || fname == "lpad" ||
                fname == "rpad" || fname == "repeat" || fname == "left";
     }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        if (bin->op() == sql::BinaryOp::Concat) return true;
+    }
     if (auto case_expr = std::dynamic_pointer_cast<sql::CaseExpr>(expr)) {
         for (const auto& branch : case_expr->branches()) {
             if (expr_yields_string(branch.second, schema)) return true;
@@ -634,6 +637,8 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(rewritten)) {
                 int idx = plan->schema()->find_field_idx(col->column_name());
                 if (idx >= 0) projected = plan->schema()->field(static_cast<size_t>(idx)).type.id;
+            } else if (expr_yields_string(rewritten, plan->schema())) {
+                projected = TypeId::STRING;
             }
             grouped_items.push_back(sql::SelectItem{rewritten, item.alias});
             grouped_fields.push_back(storage::Field{col_name, DataType(projected)});
