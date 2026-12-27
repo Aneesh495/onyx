@@ -12,8 +12,15 @@ static bool is_aggregate_name(std::string fname) {
 
 static std::shared_ptr<sql::Expr> rewrite_grouped_expr(
     const std::shared_ptr<sql::Expr>& expr,
-    const std::shared_ptr<storage::Schema>& schema) {
+    const std::shared_ptr<storage::Schema>& schema,
+    const std::vector<std::shared_ptr<sql::Expr>>& group_by = {}) {
     if (!expr) return expr;
+    for (size_t i = 0; i < group_by.size(); ++i) {
+        if (!group_by[i] || std::dynamic_pointer_cast<sql::ColumnRefExpr>(group_by[i])) continue;
+        if (group_by[i]->to_string() == expr->to_string()) {
+            return std::make_shared<sql::ColumnRefExpr>("group_" + std::to_string(i));
+        }
+    }
     if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
         if (col->column_name() == "*") return expr;
         if (!schema || schema->find_field_idx(col->column_name()) < 0) {
@@ -30,15 +37,15 @@ static std::shared_ptr<sql::Expr> rewrite_grouped_expr(
         }
         std::vector<std::shared_ptr<sql::Expr>> args;
         for (const auto& arg : func->arguments()) {
-            args.push_back(rewrite_grouped_expr(arg, schema));
+            args.push_back(rewrite_grouped_expr(arg, schema, group_by));
         }
         return std::make_shared<sql::FunctionCallExpr>(func->function_name(), std::move(args), func->distinct());
     }
     if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
         return std::make_shared<sql::BinaryExpr>(
-            rewrite_grouped_expr(bin->left(), schema),
+            rewrite_grouped_expr(bin->left(), schema, group_by),
             bin->op(),
-            rewrite_grouped_expr(bin->right(), schema));
+            rewrite_grouped_expr(bin->right(), schema, group_by));
     }
     return expr;
 }
@@ -453,6 +460,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             if (plan && plan->schema()) {
                 int idx = plan->schema()->find_field_idx(name);
                 if (idx >= 0) key_type = plan->schema()->field(static_cast<size_t>(idx)).type.id;
+                else if (expr_yields_string(stmt.group_by[i], plan->schema())) key_type = TypeId::STRING;
             }
             agg_fields.push_back(storage::Field{name, DataType(key_type)});
         }
@@ -721,7 +729,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 }
                 continue;
             }
-            auto rewritten = rewrite_grouped_expr(item.expr, plan->schema());
+            auto rewritten = rewrite_grouped_expr(item.expr, plan->schema(), stmt.group_by);
             std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
             if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr)) {
                 if (item.alias.empty()) col_name = col->column_name();

@@ -1228,6 +1228,9 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                 for (const auto& group_expr : plan_->group_exprs()) {
                     auto col = column_for(batch, group_expr);
                     ScalarValue value = col ? col->get_scalar(row) : ScalarValue{};
+                    if (!col && group_expr && !std::dynamic_pointer_cast<sql::ColumnRefExpr>(group_expr)) {
+                        value = eval_select_expr(group_expr, *batch, row, ctx.stream());
+                    }
                     keys.push_back(value);
                     key.push_back('\x1f');
                     key += value.is_null() ? std::string("\x00NULL") : value.to_string();
