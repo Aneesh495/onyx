@@ -401,7 +401,9 @@ std::shared_ptr<SelectStatement> Parser::parse_statement() {
     if (match(TokenType::From)) {
         Token table_tok = consume(TokenType::Identifier, "Expected table name after FROM");
         stmt->from_table = table_tok.text;
-        if (check(TokenType::Identifier) && !check(TokenType::Where) &&
+        if (match(TokenType::As)) {
+            stmt->from_alias = consume(TokenType::Identifier, "Expected table alias after AS").text;
+        } else if (check(TokenType::Identifier) && !check(TokenType::Where) &&
             !check(TokenType::Group) && !check(TokenType::Order) && !check(TokenType::Join) &&
             !check(TokenType::Inner) && !check(TokenType::Left) && !check(TokenType::Limit)) {
             stmt->from_alias = advance().text;
@@ -421,7 +423,9 @@ std::shared_ptr<SelectStatement> Parser::parse_statement() {
 
         Token join_table = consume(TokenType::Identifier, "Expected joined table name");
         std::string join_alias;
-        if (check(TokenType::Identifier) && !check(TokenType::On)) {
+        if (match(TokenType::As)) {
+            join_alias = consume(TokenType::Identifier, "Expected table alias after AS").text;
+        } else if (check(TokenType::Identifier) && !check(TokenType::On)) {
             join_alias = advance().text;
         }
 
