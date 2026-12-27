@@ -7,6 +7,11 @@ import subprocess
 import sys
 
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
+        print("Usage: run_benchmarks.py")
+        return
+    if len(sys.argv) != 1:
+        raise SystemExit("Usage: run_benchmarks.py")
     print("Building Onyx in Release mode...")
     subprocess.run(["make", "build"], check=True)
 
