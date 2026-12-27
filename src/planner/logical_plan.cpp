@@ -426,6 +426,21 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         }
         expr = stmt.select_list[index - 1].expr;
     }
+    for (auto& expr : group_by) {
+        auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr);
+        if (!col || col->column_name() == "*") continue;
+        bool known_column = false;
+        for (const auto& name : known.columns) {
+            if (name == col->column_name()) known_column = true;
+        }
+        if (known_column) continue;
+        for (const auto& item : stmt.select_list) {
+            if (!item.alias.empty() && item.alias == col->column_name()) {
+                expr = item.expr;
+                break;
+            }
+        }
+    }
     for (const auto& expr : group_by) require_known_columns(expr, known, false);
     for (const auto& j : stmt.joins) require_known_columns(j.on_condition, known, false);
     if (stmt.having_clause) require_known_columns(stmt.having_clause, known, true);
