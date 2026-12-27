@@ -195,8 +195,16 @@ Truth eval_predicate(const std::shared_ptr<sql::Expr>& expr, const storage::Colu
     }
     auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr);
     if (!bin) {
-        supported = false;
-        return Truth::Unknown;
+        ScalarValue value = eval_select_expr(expr, batch, row, stream);
+        if (value.is_null()) return Truth::Unknown;
+        if (value.type().id == TypeId::STRING) {
+            supported = false;
+            return Truth::Unknown;
+        }
+        if (value.type().id == TypeId::BOOLEAN) {
+            return value.get<bool>() ? Truth::True : Truth::False;
+        }
+        return value.as_double() != 0.0 ? Truth::True : Truth::False;
     }
     if (bin->op() == sql::BinaryOp::And || bin->op() == sql::BinaryOp::Or) {
         Truth left = eval_predicate(bin->left(), batch, row, stream, supported);
