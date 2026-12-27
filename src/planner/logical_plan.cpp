@@ -141,6 +141,45 @@ static void collect_having_aggregates(
     }
 }
 
+
+static std::shared_ptr<sql::Expr> replace_select_alias(
+    const std::shared_ptr<sql::Expr>& expr,
+    const std::vector<sql::SelectItem>& select_list) {
+    if (!expr) return expr;
+    if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(expr)) {
+        if (col->column_name() == "*") return expr;
+        for (const auto& selected : select_list) {
+            if (selected.alias.empty() || selected.alias != col->column_name()) continue;
+            if (auto selected_col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(selected.expr)) {
+                return std::make_shared<sql::ColumnRefExpr>(selected_col->column_name(), selected_col->table_name());
+            }
+            if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(selected.expr)) {
+                std::string fname = func->function_name();
+                std::string lower = fname;
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (is_aggregate_name(lower)) return std::make_shared<sql::ColumnRefExpr>(func->function_name());
+            }
+            return selected.expr;
+        }
+        return expr;
+    }
+    if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(expr)) {
+        std::vector<std::shared_ptr<sql::Expr>> args;
+        for (const auto& arg : func->arguments()) args.push_back(replace_select_alias(arg, select_list));
+        return std::make_shared<sql::FunctionCallExpr>(func->function_name(), std::move(args), func->distinct());
+    }
+    if (auto bin = std::dynamic_pointer_cast<sql::BinaryExpr>(expr)) {
+        return std::make_shared<sql::BinaryExpr>(
+            replace_select_alias(bin->left(), select_list),
+            bin->op(),
+            replace_select_alias(bin->right(), select_list));
+    }
+    if (auto is_null = std::dynamic_pointer_cast<sql::IsNullExpr>(expr)) {
+        return std::make_shared<sql::IsNullExpr>(replace_select_alias(is_null->expr(), select_list), is_null->negated());
+    }
+    return expr;
+}
+
 static std::string make_indent(int indent) {
     return std::string(indent * 2, ' ');
 }
@@ -336,7 +375,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         plan = std::make_shared<LogicalAggregate>(
             plan, stmt.group_by, aggs, std::make_shared<storage::Schema>(std::move(agg_fields)));
         if (stmt.having_clause) {
-            plan = std::make_shared<LogicalFilter>(plan, stmt.having_clause);
+            plan = std::make_shared<LogicalFilter>(plan, replace_select_alias(stmt.having_clause, stmt.select_list));
         }
     }
 
