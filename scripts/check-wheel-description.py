@@ -8,6 +8,9 @@ from zipfile import ZipFile
 
 
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
+        print("usage: check-wheel-description.py WHEEL")
+        return
     if len(sys.argv) != 2:
         raise SystemExit("usage: check-wheel-description.py WHEEL")
     wheel = Path(sys.argv[1])
