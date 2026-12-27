@@ -412,7 +412,21 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         require_known_columns(item.expr, known, false);
     }
     if (stmt.where_clause) require_known_columns(stmt.where_clause, known, false);
-    for (const auto& expr : stmt.group_by) require_known_columns(expr, known, false);
+    std::vector<std::shared_ptr<sql::Expr>> group_by = stmt.group_by;
+    for (auto& expr : group_by) {
+        auto lit = std::dynamic_pointer_cast<sql::LiteralExpr>(expr);
+        if (!lit || lit->value().is_null() || lit->value().type().id == TypeId::STRING) continue;
+        double ordinal = lit->value().as_double();
+        if (ordinal < 1 || ordinal != static_cast<double>(static_cast<int>(ordinal))) {
+            throw PlannerException("GROUP BY position must be a positive integer");
+        }
+        size_t index = static_cast<size_t>(ordinal);
+        if (index > stmt.select_list.size()) {
+            throw PlannerException("GROUP BY position is not in the select list");
+        }
+        expr = stmt.select_list[index - 1].expr;
+    }
+    for (const auto& expr : group_by) require_known_columns(expr, known, false);
     for (const auto& j : stmt.joins) require_known_columns(j.on_condition, known, false);
     if (stmt.having_clause) require_known_columns(stmt.having_clause, known, true);
     for (const auto& item : stmt.order_by) {
@@ -426,7 +440,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     }
 
     // AGGREGATION / GROUP BY
-    bool has_aggregates = !stmt.group_by.empty();
+    bool has_aggregates = !group_by.empty();
     std::vector<std::shared_ptr<sql::FunctionCallExpr>> aggs;
     for (const auto& item : stmt.select_list) {
         if (auto func = std::dynamic_pointer_cast<sql::FunctionCallExpr>(item.expr)) {
@@ -451,16 +465,16 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
 
     if (has_aggregates) {
         std::vector<storage::Field> agg_fields;
-        for (size_t i = 0; i < stmt.group_by.size(); ++i) {
+        for (size_t i = 0; i < group_by.size(); ++i) {
             std::string name = "group_" + std::to_string(i);
-            if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(stmt.group_by[i])) {
+            if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(group_by[i])) {
                 name = col->column_name();
             }
             TypeId key_type = TypeId::FLOAT64;
             if (plan && plan->schema()) {
                 int idx = plan->schema()->find_field_idx(name);
                 if (idx >= 0) key_type = plan->schema()->field(static_cast<size_t>(idx)).type.id;
-                else if (expr_yields_string(stmt.group_by[i], plan->schema())) key_type = TypeId::STRING;
+                else if (expr_yields_string(group_by[i], plan->schema())) key_type = TypeId::STRING;
             }
             agg_fields.push_back(storage::Field{name, DataType(key_type)});
         }
@@ -479,7 +493,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
             agg_fields.push_back(storage::Field{aggs[i]->function_name(), DataType(agg_type)});
         }
         plan = std::make_shared<LogicalAggregate>(
-            plan, stmt.group_by, aggs, std::make_shared<storage::Schema>(std::move(agg_fields)));
+            plan, group_by, aggs, std::make_shared<storage::Schema>(std::move(agg_fields)));
         if (stmt.having_clause) {
             plan = std::make_shared<LogicalFilter>(plan, replace_select_alias(stmt.having_clause, stmt.select_list));
         }
@@ -729,7 +743,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
                 }
                 continue;
             }
-            auto rewritten = rewrite_grouped_expr(item.expr, plan->schema(), stmt.group_by);
+            auto rewritten = rewrite_grouped_expr(item.expr, plan->schema(), group_by);
             std::string col_name = item.alias.empty() ? item.expr->to_string() : item.alias;
             if (auto col = std::dynamic_pointer_cast<sql::ColumnRefExpr>(item.expr)) {
                 if (item.alias.empty()) col_name = col->column_name();
