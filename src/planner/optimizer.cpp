@@ -110,7 +110,7 @@ std::shared_ptr<PhysicalOperator> Optimizer::translate_to_physical(std::shared_p
     switch (op->op_type()) {
         case LogicalOpType::Scan: {
             auto scan = std::dynamic_pointer_cast<LogicalScan>(op);
-            return std::make_shared<PhysicalScan>(scan->table_name(), scan->schema(), scan->projected_columns());
+            return std::make_shared<PhysicalScan>(scan->table_name(), scan->schema(), scan->projected_columns(), scan->alias());
         }
         case LogicalOpType::Filter: {
             auto filter = std::dynamic_pointer_cast<LogicalFilter>(op);
