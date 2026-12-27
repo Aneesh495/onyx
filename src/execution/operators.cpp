@@ -1076,6 +1076,51 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
         if (plan_->agg_exprs().empty()) continue;
         auto agg_func = plan_->agg_exprs()[0];
 
+        bool count_star = agg_func->arguments().empty();
+        if (!count_star) {
+            if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
+                if (col_ref->column_name() == "*") count_star = true;
+            }
+        }
+        std::string first_name = agg_func->function_name();
+        for (char& c : first_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (count_star && first_name == "count") {
+            accumulated_count += batch->num_rows();
+            continue;
+        }
+
+        bool argument_is_column = false;
+        if (!agg_func->arguments().empty()) {
+            argument_is_column = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0]) != nullptr;
+        }
+        if (!count_star && !agg_func->arguments().empty() && !argument_is_column) {
+            std::string extreme_name = first_name;
+            for (size_t i = 0; i < batch->num_rows(); ++i) {
+                ScalarValue v = eval_select_expr(agg_func->arguments()[0], *batch, i, ctx.stream());
+                if (v.is_null()) continue;
+                accumulated_count += 1;
+                if (v.type().id == TypeId::STRING) {
+                    std::string text = v.get<std::string>();
+                    if (!have_extreme_text) {
+                        extreme_text = std::move(text);
+                        have_extreme_text = true;
+                    } else if (extreme_name == "min" ? text < extreme_text : text > extreme_text) {
+                        extreme_text = std::move(text);
+                    }
+                    continue;
+                }
+                double d = v.as_double();
+                accumulated_sum += d;
+                if (!have_extreme) {
+                    extreme = d;
+                    have_extreme = true;
+                } else if (extreme_name == "min" ? d < extreme : d > extreme) {
+                    extreme = d;
+                }
+            }
+            continue;
+        }
+
         // Evaluate aggregate argument column
         std::shared_ptr<storage::Column> col = nullptr;
         if (!agg_func->arguments().empty()) {
@@ -1218,6 +1263,9 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
                         if (col) {
                             value = col->get_scalar(row);
                             have_value = !value.is_null();
+                        } else if (!std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
+                            value = eval_select_expr(agg_func->arguments()[0], *batch, row, ctx.stream());
+                            have_value = !value.is_null();
                         }
                     }
                     if (fname == "count") {
@@ -1315,6 +1363,48 @@ std::shared_ptr<storage::ColumnBatch> AggregateExecutor::next(ExecutionContext& 
             std::string extreme_name = agg_func->function_name();
             for (char& c : extreme_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             for (const auto& batch : input_batches) {
+                bool count_star = agg_func->arguments().empty();
+                if (!count_star) {
+                    if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
+                        if (col_ref->column_name() == "*") count_star = true;
+                    }
+                }
+                std::string agg_name = agg_func->function_name();
+                for (char& c : agg_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (count_star && agg_name == "count") {
+                    count += batch->num_rows();
+                    continue;
+                }
+                bool argument_is_column = !agg_func->arguments().empty() &&
+                    std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0]) != nullptr;
+                if (!agg_func->arguments().empty() && !argument_is_column) {
+                    for (size_t i = 0; i < batch->num_rows(); ++i) {
+                        ScalarValue v = eval_select_expr(agg_func->arguments()[0], *batch, i, ctx.stream());
+                        if (v.is_null()) continue;
+                        count += 1;
+                        if (v.type().id != TypeId::STRING) sum += v.as_double();
+                        if (extreme_name == "min" || extreme_name == "max") {
+                            if (v.type().id == TypeId::STRING) {
+                                std::string text = v.get<std::string>();
+                                if (!have_extreme_text) {
+                                    extreme_text = std::move(text);
+                                    have_extreme_text = true;
+                                } else if (extreme_name == "min" ? text < extreme_text : text > extreme_text) {
+                                    extreme_text = std::move(text);
+                                }
+                            } else {
+                                double d = v.as_double();
+                                if (!have_extreme) {
+                                    extreme = d;
+                                    have_extreme = true;
+                                } else if (extreme_name == "min" ? d < extreme : d > extreme) {
+                                    extreme = d;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 std::shared_ptr<storage::Column> col = nullptr;
                 if (!agg_func->arguments().empty()) {
                     if (auto col_ref = std::dynamic_pointer_cast<sql::ColumnRefExpr>(agg_func->arguments()[0])) {
