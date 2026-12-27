@@ -51,7 +51,8 @@ int Parser::get_precedence(TokenType type) const {
         case TokenType::GreaterThanOrEqual:
         case TokenType::Like: return 3;
         case TokenType::Plus:
-        case TokenType::Minus: return 4;
+        case TokenType::Minus:
+        case TokenType::Concat: return 4;
         case TokenType::Star:
         case TokenType::Slash:
         case TokenType::Percent: return 5;
@@ -74,6 +75,7 @@ BinaryOp Parser::token_to_binary_op(TokenType type) const {
         case TokenType::And:                return BinaryOp::And;
         case TokenType::Or:                 return BinaryOp::Or;
         case TokenType::Like:               return BinaryOp::Like;
+        case TokenType::Concat:             return BinaryOp::Concat;
         default: throw ParserException("Not a binary operator");
     }
 }
