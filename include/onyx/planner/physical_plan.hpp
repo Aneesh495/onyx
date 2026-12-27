@@ -36,12 +36,14 @@ protected:
 
 class PhysicalScan : public PhysicalOperator {
 public:
-    PhysicalScan(std::string table_name, std::shared_ptr<storage::Schema> schema, std::vector<std::string> projected_cols)
-        : table_name_(std::move(table_name)), schema_(std::move(schema)), projected_cols_(std::move(projected_cols)) {}
+    PhysicalScan(std::string table_name, std::shared_ptr<storage::Schema> schema, std::vector<std::string> projected_cols, std::string alias = {})
+        : table_name_(std::move(table_name)), schema_(std::move(schema)), projected_cols_(std::move(projected_cols)), alias_(std::move(alias)) {}
 
     [[nodiscard]] PhysicalOpType op_type() const noexcept override { return PhysicalOpType::Scan; }
     [[nodiscard]] std::shared_ptr<storage::Schema> schema() const noexcept override { return schema_; }
     [[nodiscard]] const std::string& table_name() const noexcept { return table_name_; }
+    [[nodiscard]] const std::string& alias() const noexcept { return alias_; }
+    [[nodiscard]] const std::string& qualifier() const noexcept { return alias_.empty() ? table_name_ : alias_; }
     [[nodiscard]] const std::vector<std::string>& projected_cols() const noexcept { return projected_cols_; }
 
     [[nodiscard]] std::string to_string(int indent = 0) const override;
@@ -50,6 +52,7 @@ private:
     std::string table_name_;
     std::shared_ptr<storage::Schema> schema_;
     std::vector<std::string> projected_cols_;
+    std::string alias_;
 };
 
 class PhysicalFilter : public PhysicalOperator {

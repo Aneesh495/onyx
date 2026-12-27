@@ -262,7 +262,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
     }
 
     std::shared_ptr<LogicalOperator> plan = std::make_shared<LogicalScan>(
-        stmt.from_table, table->schema(), all_cols);
+        stmt.from_table, table->schema(), all_cols, stmt.from_alias);
 
     // JOIN
     for (const auto& j : stmt.joins) {
@@ -272,7 +272,7 @@ std::shared_ptr<LogicalOperator> LogicalPlanBuilder::build(
         }
         std::vector<std::string> right_cols;
         for (const auto& f : right_table->schema()->fields()) right_cols.push_back(f.name);
-        auto right_scan = std::make_shared<LogicalScan>(j.table_name, right_table->schema(), right_cols);
+        auto right_scan = std::make_shared<LogicalScan>(j.table_name, right_table->schema(), right_cols, j.table_alias);
         plan = std::make_shared<LogicalJoin>(plan, right_scan, j.on_condition, j.is_left);
     }
 

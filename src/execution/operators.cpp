@@ -888,7 +888,7 @@ std::string scan_table_name(const std::shared_ptr<planner::PhysicalOperator>& op
     if (!op) return "";
     if (op->op_type() == planner::PhysicalOpType::Scan) {
         auto scan = std::dynamic_pointer_cast<planner::PhysicalScan>(op);
-        if (scan) return scan->table_name();
+        if (scan) return scan->qualifier();
     }
     if (!op->children().empty()) return scan_table_name(op->children()[0]);
     return "";

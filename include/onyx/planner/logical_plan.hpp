@@ -35,12 +35,14 @@ protected:
 
 class LogicalScan : public LogicalOperator {
 public:
-    LogicalScan(std::string table_name, std::shared_ptr<storage::Schema> schema, std::vector<std::string> projected_columns = {})
-        : table_name_(std::move(table_name)), schema_(std::move(schema)), projected_columns_(std::move(projected_columns)) {}
+    LogicalScan(std::string table_name, std::shared_ptr<storage::Schema> schema, std::vector<std::string> projected_columns = {}, std::string alias = {})
+        : table_name_(std::move(table_name)), schema_(std::move(schema)), projected_columns_(std::move(projected_columns)), alias_(std::move(alias)) {}
 
     [[nodiscard]] LogicalOpType op_type() const noexcept override { return LogicalOpType::Scan; }
     [[nodiscard]] std::shared_ptr<storage::Schema> schema() const noexcept override { return schema_; }
     [[nodiscard]] const std::string& table_name() const noexcept { return table_name_; }
+    [[nodiscard]] const std::string& alias() const noexcept { return alias_; }
+    [[nodiscard]] const std::string& qualifier() const noexcept { return alias_.empty() ? table_name_ : alias_; }
     [[nodiscard]] const std::vector<std::string>& projected_columns() const noexcept { return projected_columns_; }
 
     void set_projected_columns(std::vector<std::string> cols) { projected_columns_ = std::move(cols); }
@@ -51,6 +53,7 @@ private:
     std::string table_name_;
     std::shared_ptr<storage::Schema> schema_;
     std::vector<std::string> projected_columns_;
+    std::string alias_;
 };
 
 class LogicalFilter : public LogicalOperator {
