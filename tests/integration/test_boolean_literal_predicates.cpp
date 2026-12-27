@@ -33,4 +33,7 @@ ONYX_TEST(SqlBooleanLiteralPredicatesFilterRows) {
     auto and_false = engine.execute_query("SELECT id FROM bool_pred_people WHERE id = 1 AND FALSE;");
     ONYX_ASSERT(and_false.status.is_ok());
     ONYX_ASSERT_EQ(and_false.table->num_rows(), 0u);
+    auto having_false = engine.execute_query("SELECT COUNT(*) FROM bool_pred_people GROUP BY name HAVING FALSE;");
+    ONYX_ASSERT(having_false.status.is_ok());
+    ONYX_ASSERT_EQ(having_false.table ? having_false.table->num_rows() : 0u, 0u);
 }
