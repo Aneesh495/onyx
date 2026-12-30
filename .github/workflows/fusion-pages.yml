@@ -1,0 +1,73 @@
+name: Onyx fused CPU evidence Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual original C++ CPU filter and fused dispatch
+        run: |
+          g++ -std=c++23 -O2 -DONYX_HAS_CUDA=0 -DONYX_ENABLE_SIMT_EMULATION=1 -Iinclude pages-fusion/capture.cpp src/kernels/filter_kernels.cpp src/kernels/fused_pipeline_kernels.cpp -o pages-fusion/capture
+          python3 pages-fusion/build.py
+      - name: Browser acceptance
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+          python3 -m http.server 8091 --bind 127.0.0.1 --directory build-demo &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8091/ -o /dev/null && break; sleep 1; done
+          node pages-fusion/check.mjs http://127.0.0.1:8091/ build-demo/native.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build-demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-fusion
+          path: build-demo/native.json
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: native-browser
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+  production-browser:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-fusion
+          path: build-demo
+      - name: Verify exact public native receipts and real interactions
+        run: |
+          for i in {1..30}; do curl -fsS https://aneesh495.github.io/onyx/native.json -o /tmp/live-onyx.json && cmp -s build-demo/native.json /tmp/live-onyx.json && break; sleep 5; done
+          cmp build-demo/native.json /tmp/live-onyx.json
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+          node pages-fusion/check.mjs https://aneesh495.github.io/onyx/ build-demo/native.json
