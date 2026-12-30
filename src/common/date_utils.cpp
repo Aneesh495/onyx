@@ -1,24 +1,30 @@
 #include "onyx/common/date_utils.hpp"
 #include <chrono>
-#include <sstream>
-#include <iomanip>
+#include <ctime>
+#include <stdexcept>
 
 namespace onyx::common {
 
+namespace {
+int decimal(std::string_view part) {
+    int value = 0;
+    for (char ch : part) {
+        if (ch < '0' || ch > '9') throw std::invalid_argument("invalid ISO decimal field");
+        value = value * 10 + (ch - '0');
+    }
+    return value;
+}
+} // namespace
+
 int32_t DateUtils::parse_date(std::string_view date_str) {
-    if (date_str.size() < 10) return 0;
-    int year = std::stoi(std::string(date_str.substr(0, 4)));
-    int month = std::stoi(std::string(date_str.substr(5, 2)));
-    int day = std::stoi(std::string(date_str.substr(8, 2)));
-
-    std::tm tm = {};
-    tm.tm_year = year - 1900;
-    tm.tm_mon = month - 1;
-    tm.tm_mday = day;
-    tm.tm_isdst = 0;
-
-    std::time_t t = timegm(&tm);
-    return static_cast<int32_t>(t / 86400);
+    if (date_str.size() != 10 || date_str[4] != '-' || date_str[7] != '-')
+        throw std::invalid_argument("expected YYYY-MM-DD");
+    const int year = decimal(date_str.substr(0, 4));
+    const auto date = std::chrono::year{year} /
+        std::chrono::month{static_cast<unsigned>(decimal(date_str.substr(5, 2)))} /
+        std::chrono::day{static_cast<unsigned>(decimal(date_str.substr(8, 2)))};
+    if (year == 0 || !date.ok()) throw std::invalid_argument("invalid Gregorian date");
+    return static_cast<int32_t>(std::chrono::sys_days{date}.time_since_epoch().count());
 }
 
 std::string DateUtils::format_date(int32_t epoch_days) {
@@ -30,25 +36,17 @@ std::string DateUtils::format_date(int32_t epoch_days) {
 }
 
 int64_t DateUtils::parse_timestamp(std::string_view ts_str) {
-    if (ts_str.size() < 19) return 0;
-    int year = std::stoi(std::string(ts_str.substr(0, 4)));
-    int month = std::stoi(std::string(ts_str.substr(5, 2)));
-    int day = std::stoi(std::string(ts_str.substr(8, 2)));
-    int hour = std::stoi(std::string(ts_str.substr(11, 2)));
-    int min = std::stoi(std::string(ts_str.substr(14, 2)));
-    int sec = std::stoi(std::string(ts_str.substr(17, 2)));
-
-    std::tm tm = {};
-    tm.tm_year = year - 1900;
-    tm.tm_mon = month - 1;
-    tm.tm_mday = day;
-    tm.tm_hour = hour;
-    tm.tm_min = min;
-    tm.tm_sec = sec;
-    tm.tm_isdst = 0;
-
-    std::time_t t = timegm(&tm);
-    return static_cast<int64_t>(t) * 1000000LL;
+    // The supported seconds-resolution forms are UTC without offset or with Z.
+    if ((ts_str.size() != 19 && (ts_str.size() != 20 || ts_str.back() != 'Z')) ||
+        (ts_str[10] != 'T' && ts_str[10] != ' ') || ts_str[13] != ':' || ts_str[16] != ':')
+        throw std::invalid_argument("expected YYYY-MM-DDTHH:MM:SS[Z]");
+    const int64_t days = parse_date(ts_str.substr(0, 10));
+    const int hour = decimal(ts_str.substr(11, 2));
+    const int minute = decimal(ts_str.substr(14, 2));
+    const int second = decimal(ts_str.substr(17, 2));
+    if (hour > 23 || minute > 59 || second > 59)
+        throw std::invalid_argument("invalid UTC time of day");
+    return (days * 86400 + hour * 3600 + minute * 60 + second) * 1000000LL;
 }
 
 std::string DateUtils::format_timestamp(int64_t epoch_micros) {
